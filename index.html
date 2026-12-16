@@ -1,118 +1,16 @@
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Foil Folding Wing: Wind-Tunnel Fuselage 3D Model</title>
-<style>
-html,body{margin:0;height:100%;background:#12161c;color:#e8edf3;font-family:system-ui,sans-serif;overflow:hidden}
-#ui{position:fixed;left:12px;right:12px;bottom:12px;max-width:540px;background:#1b222cdd;padding:12px 14px;border-radius:10px}
-#ui input[type=range]{width:100%}#row{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
-button{background:#2f6fdb;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer}
-#sw button{background:#3a4352}#sw button.on{background:#2f6fdb}
-h1{position:fixed;top:10px;left:14px;margin:0;font-size:16px;font-weight:600}
-</style></head><body>
-<h1>Foil folding wing with aerodynamic fuselage</h1>
-<div id="ui"><div>Servo angle: <b id="ang">90</b>° &nbsp; Span: <b id="span">0</b> mm</div>
-<input id="sl" type="range" min="0" max="90" value="90">
-<div id="row"><button id="open">Open (90°)</button><button id="close">Close (0°)</button><button id="auto">Auto cycle</button>
-<label id="seel"><input type="checkbox" id="see"> See through</label></div>
-<div id="sw" style="margin-top:8px;display:flex;gap:6px"><button id="mA" class="on" style="flex:1">Wind-tunnel fuselage</button><button id="mB" style="flex:1">Original box fuselage</button></div>
-<div style="margin-top:6px;font-size:12px;opacity:.7">Drag to rotate, scroll to zoom. Blue = SG90, red = horn arms + drive link, orange = wing hubs, black = carbon rods, grey = foil.</div></div>
-<script src="./vendor/three.min.js"></script>
-<script src="./vendor/OrbitControls.js"></script>
-<script>
-// X = sideways, Y = up, Z = aft (nose at -Z). Units: mm. Servo shafts at Z=0, wing pivots at Z=20.
-const L=150, PY=7.2, ARM=10;
-let P2=20, ZW=38.5, aero=true;
-const scene=new THREE.Scene();
-const cam=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,1,3000);
-cam.position.set(300,230,-230);
-const ren=new THREE.WebGLRenderer({antialias:true});ren.setSize(innerWidth,innerHeight);ren.setPixelRatio(devicePixelRatio);
-document.body.appendChild(ren.domElement);
-const ctl=new THREE.OrbitControls(cam,ren.domElement);ctl.target.set(0,20,80);ctl.update();
-scene.add(new THREE.HemisphereLight(0xffffff,0x334455,.9));
-const dl=new THREE.DirectionalLight(0xffffff,.8);dl.position.set(200,400,-100);scene.add(dl);
-scene.add(new THREE.GridHelper(700,35,0x445566,0x2a3340));
-const mat=(c,o)=>new THREE.MeshStandardMaterial(Object.assign({color:c},o||{}));
-let G=scene;
-const grpA=new THREE.Group(),grpB=new THREE.Group();scene.add(grpA,grpB);grpB.visible=false;
-function box(w,h,d,x,y,z,m){const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);b.position.set(x,y,z);G.add(b);return b}
-function cyl(r,h,x,y,z,m){const c=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,24),m);c.position.set(x,y,z);G.add(c);return c}
-function between(m,p0,p1){m.position.copy(p0.clone().add(p1).multiplyScalar(.5));const d=p1.clone().sub(p0);m.scale.set(1,d.length()/m.userData.len,1);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize())}
-function rod(r,len,m){const c=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,10),m);c.userData.len=len;G.add(c);return c}
-
-// ---- Fuselage: lofted superellipse sections (same formulas as the CAD model) ----
-const A0=20,B0=18,ZC=18,XN=-60,XT=170,XE=220,N=48;
-const prof=x=>x<0?Math.sqrt(Math.max(1-Math.pow(1-(x-XN)/60,2),0)):(x<=XT?1:1-.65*Math.pow((x-XT)/50,2));
-const sp=(v,e)=>Math.sign(v)*Math.pow(Math.abs(v),e);
-const xs=[.03,.08,.16,.28,.42,.58,.75,.9,1].map(t=>XN+60*t).concat([40,85,130,170,182.5,195,207.5,220]);
-const verts=[],idx=[];
-xs.forEach(x=>{const f=prof(x),n=2+1.5*f;for(let i=0;i<N;i++){const t=2*Math.PI*i/N;
-  verts.push(A0*f*sp(Math.cos(t),2/n),ZC+B0*f*sp(Math.sin(t),2/n),x)}});
-for(let r=0;r<xs.length-1;r++)for(let i=0;i<N;i++){const a=r*N+i,b=r*N+(i+1)%N,c=(r+1)*N+i,d=(r+1)*N+(i+1)%N;idx.push(a,c,b,b,c,d)}
-[0,xs.length-1].forEach(r=>{const ci=verts.length/3;verts.push(0,ZC,xs[r]);for(let i=0;i<N;i++)idx.push(ci,r*N+i,r*N+(i+1)%N)});
-const fg=new THREE.BufferGeometry();fg.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));fg.setIndex(idx);fg.computeVertexNormals();
-const bodyMat=mat(0xb8c4d6,{side:THREE.DoubleSide,roughness:.5,metalness:.1});
-G=grpA;G.add(new THREE.Mesh(fg,bodyMat));
-
-// belly strut pad, deck bosses, wing end posts, servos, hubs
-const dark=mat(0x777f8c);
-box(30,12,30,0,2,80,dark);
-
-for(const s of[-1,1]){
-  box(12.2,22.7,23,s*PY,22.15,5.5,mat(0x2f6fdb));
-  cyl(5,3.5,s*PY,35.7,P2,dark);cyl(3,7,s*PY,37.5,P2+150,dark);
-  cyl(6.5,2,s*PY,37.5,20,mat(0xf59e0b));
-}
-// original model (first design): 200 mm box fuselage, wings driven directly on the servo shafts
-G=grpB;box(32,24,200,0,12,70,mat(0xdddddd,{transparent:true,opacity:.35}));
-for(const s of[-1,1]){box(12.2,23,23,s*PY,19,5.5,mat(0x2f6fdb));cyl(6.5,3,s*PY,35.5,0,mat(0xf59e0b));cyl(2,13,s*PY,30.5,150,dark)}
-G=scene;
-const rodMat=mat(0x111111),linkMat=mat(0xdd1122),foilMat=mat(0xcfd4dc,{metalness:.8,roughness:.35,side:THREE.DoubleSide});
-const wings=[-1,1].map(s=>{
-  G=scene;const rods=[0,1,2,3].map(k=>rod(k%3?1:1.6,L,rodMat));
-  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(36),3));
-  geo.setIndex([0,1,2,0,2,3,4,5,6,4,6,7,8,9,10,8,10,11]);
-  const foil=new THREE.Mesh(geo,foilMat);foil.frustumCulled=false;scene.add(foil);
-  G=grpA;const horn=rod(1.3,ARM,linkMat),link=rod(.8,20,linkMat),hubArm=rod(1.3,ARM,linkMat);G=scene;
-  return{s,rods,geo,horn,link,hubArm};
-});
-let servo=90;
-function update(){
-  const phi=(90-servo)*Math.PI/180, a=[0,1,2,3].map(k=>phi+(Math.PI/2-phi)*k/3);
-  const V=THREE.Vector3;
-  const pt=(w,ang,r,dz,z0)=>new V(w.s*(PY+r*Math.cos(ang)),ZW+(dz||0),(z0===undefined?P2:z0)+r*Math.sin(ang));
-  for(const w of wings){
-    w.rods.forEach((m,k)=>between(m,pt(w,a[k],0),pt(w,a[k],L)));
-    const pos=w.geo.attributes.position;
-    for(let k=0;k<3;k++){const gap=(a[k+1]-a[k])*180/Math.PI,dz=3*Math.min(gap/30,1)*(k%2?1:-1);
-      [pt(w,a[k],12),pt(w,a[k],L),pt(w,a[k+1],L),pt(w,a[k+1],12)].forEach((v,i)=>pos.setXYZ(k*4+i,v.x,v.y+dz,v.z));}
-    pos.needsUpdate=true;w.geo.computeVertexNormals();
-    // parallelogram drive: horn arm at servo shaft, hub arm at wing pivot, link joins the tips
-    if(aero){const y=37.8,s0=new V(w.s*PY,y,0),t1=pt(w,phi,ARM,0,0),t1y=new V(t1.x,y,t1.z),
-          s2=new V(w.s*PY,y+1.2,P2),t2=pt(w,phi,ARM,0,P2),t2y=new V(t2.x,y+1.2,t2.z);
-    between(w.horn,s0,t1y);between(w.hubArm,s2,t2y);between(w.link,t1y,t2y);}
-  }
-  document.getElementById('ang').textContent=Math.round(servo);
-  document.getElementById('span').textContent=Math.round(2*(PY+L*Math.cos(phi)));
-  document.getElementById('sl').value=servo;
-}
-const sl=document.getElementById('sl');let auto=false,target=null;
-sl.oninput=()=>{auto=false;target=null;servo=+sl.value;update()};
-document.getElementById('open').onclick=()=>{auto=false;target=90};
-document.getElementById('close').onclick=()=>{auto=false;target=0};
-document.getElementById('auto').onclick=()=>{auto=!auto;target=null};
-document.getElementById('see').onchange=e=>{bodyMat.transparent=e.target.checked;bodyMat.opacity=e.target.checked?.25:1;bodyMat.depthWrite=!e.target.checked;bodyMat.needsUpdate=true};
-function setMode(a){aero=a;P2=a?20:0;ZW=a?38.5:37;grpA.visible=a;grpB.visible=!a;
-  document.getElementById('mA').className=a?'on':'';document.getElementById('mB').className=a?'':'on';
-  document.getElementById('seel').style.display=a?'':'none';ctl.target.set(0,20,a?80:70);ctl.update();update()}
-document.getElementById('mA').onclick=()=>setMode(true);document.getElementById('mB').onclick=()=>setMode(false);
-let t0=0;
-function loop(t){
-  const dt=Math.min((t-t0)/1000,.05);t0=t;
-  if(auto){servo=45+45*Math.sin(t/700);update()}
-  else if(target!==null){const d=target-servo;if(Math.abs(d)<.5){servo=target;target=null}else servo+=Math.sign(d)*Math.min(Math.abs(d),90*dt);update()}
-  ren.render(scene,cam);requestAnimationFrame(loop);
-}
-update();requestAnimationFrame(loop);
-addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)});
-</script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Foil Folding Wing — 3D Engineering Inspector</title>
+    <meta name="description" content="Interactive 3D engineering inspector for the Foil Folding Wing wind-tunnel test model: two parallel SG90 servos, lofted superellipse fuselage, wing kinematics, BOM and estimates." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Orbitron:wght@500;600;700;800;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-[#050608] text-slate-100 antialiased overflow-hidden select-none">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

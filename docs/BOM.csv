@@ -1,0 +1,14 @@
+item,qty,est_cost_inr,notes
+SG90 micro servo (with horns and screws),2,200-300,One per wing
+Arduino Nano clone + USB cable,1,300-450,Pins D9 D10 servos; D2 switch
+Toggle switch,1,20-40,On = wings open
+5 V supply (4xAA NiMH + holder or 5 V 2 A adapter),1,150-500,Do not power servos from the Nano 5V pin
+Capacitor 470-1000 uF,1,10-20,Across servo supply
+Jumper wires + perfboard,1 set,80-150,
+Carbon-fibre rod 2 mm x 1 m,1,150-250,Spars and ribs
+Aluminium foil tape or heavy foil,1,100-250,Wing membrane
+Epoxy (5 min) + fabric glue,1 each,100-200,
+M2 screws + cable ties,1 set,50-100,
+PLA/PETG filament,about 100 g,100-400,Fuselage halves + hubs/rings/posts
+Wind-tunnel add-ons (4x MR83ZZ bearings; 6x M3 heat-set inserts; 1.2 mm piano wire; 8x M2 self-tapping; 2x M3x20),1 set,300-600,Combined estimate
+TOTAL,,about 1560-3260,Rough estimates; not checked against current listings

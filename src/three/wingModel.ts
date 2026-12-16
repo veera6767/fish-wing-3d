@@ -1,0 +1,574 @@
+import * as THREE from 'three';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { WingPartId } from '../types';
+
+const L = 150;
+const PY = 7.2;
+const ARM = 10;
+const P2 = 20;
+const ZW = 38.5;
+
+export interface BuiltWingModel {
+  rootGroup: THREE.Group;
+  updateServoAngle: (servoDeg: number) => void;
+  updateExplosion: (progress: number) => void;
+  setSeeThrough: (enabled: boolean) => void;
+  setWireframe: (enabled: boolean) => void;
+  highlightPart: (partId: WingPartId | null, hoveredId?: WingPartId | null) => void;
+  updateHighlightAnimation: (elapsedSec: number) => void;
+  setPartVisibility: (partId: WingPartId, visible: boolean) => void;
+  getPartWorldCenter: (partId: WingPartId) => THREE.Vector3 | null;
+  dispose: () => void;
+  stlLoadedPromise: Promise<void>;
+}
+
+interface RegisteredMeshRecord {
+  partId: WingPartId;
+  mesh: THREE.Mesh;
+  baseMat: THREE.MeshStandardMaterial;
+}
+
+function createFloatingLabel(text: string): { sprite: THREE.Sprite; dispose: () => void } {
+  const canvas = document.createElement('canvas');
+  canvas.width = 360;
+  canvas.height = 68;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(5, 8, 14, 0.90)';
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.78)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 348, 56, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#00E5FF';
+  ctx.beginPath();
+  ctx.arc(28, 34, 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.font = 'bold 22px "Share Tech Mono", "JetBrains Mono", monospace';
+  ctx.fillStyle = '#E2E8F0';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 46, 35);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(78, 14.8, 1);
+
+  return {
+    sprite,
+    dispose: () => {
+      texture.dispose();
+      material.dispose();
+    },
+  };
+}
+
+function setCylinderBetween(mesh: THREE.Mesh, p0: THREE.Vector3, p1: THREE.Vector3) {
+  const mid = p0.clone().add(p1).multiplyScalar(0.5);
+  const delta = p1.clone().sub(p0);
+  const len = Math.max(delta.length(), 0.001);
+  mesh.position.copy(mid);
+  mesh.scale.set(1, len / (mesh.userData.len || 1), 1);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+}
+
+export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingModel {
+  const rootGroup = new THREE.Group();
+  rootGroup.name = 'FoilFoldingWingRoot';
+
+  const disposables: (() => void)[] = [];
+  const meshRecords: RegisteredMeshRecord[] = [];
+  const partGroups = new Map<WingPartId, THREE.Group>();
+
+  const registerGroup = (id: WingPartId) => {
+    const g = new THREE.Group();
+    g.name = id;
+    partGroups.set(id, g);
+    rootGroup.add(g);
+    return g;
+  };
+
+  const trackMesh = (partId: WingPartId, mesh: THREE.Mesh, mat: THREE.MeshStandardMaterial) => {
+    mesh.userData.partId = partId;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    meshRecords.push({ partId, mesh, baseMat: mat });
+  };
+
+  // Materials
+  const upperHullMat = new THREE.MeshStandardMaterial({
+    color: 0xc2cde0,
+    roughness: 0.42,
+    metalness: 0.12,
+    side: THREE.DoubleSide,
+  });
+  const lowerHullMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa8be,
+    roughness: 0.48,
+    metalness: 0.12,
+    side: THREE.DoubleSide,
+  });
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55, metalness: 0.25 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a024, roughness: 0.3, metalness: 0.85 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x8b95a5, roughness: 0.45, metalness: 0.2 });
+  const servoMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.38, metalness: 0.15 });
+  const servoSplineMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.8 });
+  const linkMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3, metalness: 0.45 });
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.25 });
+  const bearingMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.2, metalness: 0.9 });
+  const rodMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.35, metalness: 0.35 });
+  const foilMat = new THREE.MeshStandardMaterial({
+    color: 0xd6dce5,
+    metalness: 0.82,
+    roughness: 0.28,
+    side: THREE.DoubleSide,
+  });
+
+  [
+    upperHullMat,
+    lowerHullMat,
+    padMat,
+    brassMat,
+    postMat,
+    servoMat,
+    servoSplineMat,
+    linkMat,
+    hubMat,
+    bearingMat,
+    rodMat,
+    foilMat,
+  ].forEach((m) => disposables.push(() => m.dispose()));
+
+  // 1 & 2. Upper & Lower Fuselage Halves (loaded from STL in public/models/)
+  const upperGroup = registerGroup('fuselage-upper');
+  const lowerGroup = registerGroup('fuselage-lower');
+
+  // CadQuery (x=aft, y=sideways, z=up) -> Three.js (X=sideways, Y=up, Z=aft)
+  const cqToThree = new THREE.Matrix4().set(
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    1, 0, 0, 0,
+    0, 0, 0, 1
+  );
+
+  const stlLoader = new STLLoader();
+  const baseUrl = import.meta.env.BASE_URL || '/';
+
+  const loadStlInto = (
+    filename: string,
+    group: THREE.Group,
+    partId: WingPartId,
+    material: THREE.MeshStandardMaterial
+  ) =>
+    new Promise<void>((resolve) => {
+      stlLoader.load(
+        `${baseUrl}models/${filename}`,
+        (geometry) => {
+          geometry.applyMatrix4(cqToThree);
+          geometry.computeVertexNormals();
+          const mesh = new THREE.Mesh(geometry, material);
+          trackMesh(partId, mesh, material);
+          group.add(mesh);
+          disposables.push(() => geometry.dispose());
+          resolve();
+        },
+        undefined,
+        (err) => {
+          const msg = `Failed to load STL ${filename}: ${err instanceof Error ? err.message : String(err)}`;
+          console.error(msg);
+          onStlError?.(msg);
+          resolve();
+        }
+      );
+    });
+
+  const stlLoadedPromise = Promise.all([
+    loadStlInto('fuselage_upper.stl', upperGroup, 'fuselage-upper', upperHullMat),
+    loadStlInto('fuselage_lower.stl', lowerGroup, 'fuselage-lower', lowerHullMat),
+  ]).then(() => undefined);
+
+  // 3. Belly Strut Pad (30x30 mm at Z=80, 4x M3 heat-set inserts on 20x20 mm)
+  const bellyGroup = registerGroup('belly-pad');
+  const padGeo = new THREE.BoxGeometry(30, 5, 30);
+  const padMesh = new THREE.Mesh(padGeo, padMat);
+  padMesh.position.set(0, -4.5, 80);
+  trackMesh('belly-pad', padMesh, padMat);
+  bellyGroup.add(padMesh);
+  disposables.push(() => padGeo.dispose());
+
+  const insertGeo = new THREE.CylinderGeometry(2.1, 2.1, 5.4, 16);
+  disposables.push(() => insertGeo.dispose());
+  for (const dx of [-10, 10]) {
+    for (const dz of [-10, 10]) {
+      const ins = new THREE.Mesh(insertGeo, brassMat);
+      ins.position.set(dx, -4.6, 80 + dz);
+      trackMesh('belly-pad', ins, brassMat);
+      bellyGroup.add(ins);
+    }
+  }
+
+  // 4. Wing End Posts (x2 at Z=170, X=+/-7.2)
+  const postsGroup = registerGroup('rear-posts');
+  const postCapGeo = new THREE.CylinderGeometry(3.1, 3.1, 7.5, 24);
+  const postSocketGeo = new THREE.CylinderGeometry(1.2, 1.2, 1.5, 16);
+  disposables.push(() => postCapGeo.dispose(), () => postSocketGeo.dispose());
+  for (const s of [-1, 1]) {
+    const post = new THREE.Mesh(postCapGeo, postMat);
+    post.position.set(s * PY, 37.5, P2 + L);
+    trackMesh('rear-posts', post, postMat);
+    postsGroup.add(post);
+
+    const sock = new THREE.Mesh(postSocketGeo, rodMat);
+    sock.position.set(s * PY, 41.3, P2 + L);
+    trackMesh('rear-posts', sock, rodMat);
+    postsGroup.add(sock);
+  }
+
+  // 5. SG90 Micro Servos (x2 at X=+/-7.2, Z=0)
+  const servosGroup = registerGroup('servos');
+  const servoBodyGeo = new THREE.BoxGeometry(12.2, 22.7, 23);
+  const servoEarGeo = new THREE.BoxGeometry(12.2, 2.5, 32);
+  const servoCapGeo = new THREE.CylinderGeometry(5.8, 5.8, 4, 24);
+  const splineGeo = new THREE.CylinderGeometry(2.3, 2.3, 4, 16);
+  disposables.push(
+    () => servoBodyGeo.dispose(),
+    () => servoEarGeo.dispose(),
+    () => servoCapGeo.dispose(),
+    () => splineGeo.dispose()
+  );
+
+  for (const s of [-1, 1]) {
+    const body = new THREE.Mesh(servoBodyGeo, servoMat);
+    body.position.set(s * PY, 22.15, 5.5);
+    trackMesh('servos', body, servoMat);
+    servosGroup.add(body);
+
+    const ear = new THREE.Mesh(servoEarGeo, servoMat);
+    ear.position.set(s * PY, 27.5, 5.5);
+    trackMesh('servos', ear, servoMat);
+    servosGroup.add(ear);
+
+    const cap = new THREE.Mesh(servoCapGeo, servoMat);
+    cap.position.set(s * PY, 33.5, 0);
+    trackMesh('servos', cap, servoMat);
+    servosGroup.add(cap);
+
+    const spline = new THREE.Mesh(splineGeo, servoSplineMat);
+    spline.position.set(s * PY, 36.2, 0);
+    trackMesh('servos', spline, servoSplineMat);
+    servosGroup.add(spline);
+  }
+
+  // 6. Wing Pivot Hubs & Bearings (x2 at Z=20, X=+/-7.2)
+  const hubsGroup = registerGroup('wing-hubs');
+  const hubGeo = new THREE.CylinderGeometry(6.5, 6.5, 2.4, 24);
+  const bossRingGeo = new THREE.CylinderGeometry(5, 5, 3.5, 24);
+  const bearingGeo = new THREE.CylinderGeometry(4, 4, 3, 20);
+  const boltHeadGeo = new THREE.CylinderGeometry(2.6, 2.6, 2.5, 6);
+  disposables.push(
+    () => hubGeo.dispose(),
+    () => bossRingGeo.dispose(),
+    () => bearingGeo.dispose(),
+    () => boltHeadGeo.dispose()
+  );
+
+  for (const s of [-1, 1]) {
+    const boss = new THREE.Mesh(bossRingGeo, postMat);
+    boss.position.set(s * PY, 35.7, P2);
+    trackMesh('wing-hubs', boss, postMat);
+    hubsGroup.add(boss);
+
+    const bearing = new THREE.Mesh(bearingGeo, bearingMat);
+    bearing.position.set(s * PY, 38.2, P2);
+    trackMesh('wing-hubs', bearing, bearingMat);
+    hubsGroup.add(bearing);
+
+    const hub = new THREE.Mesh(hubGeo, hubMat);
+    hub.position.set(s * PY, 37.5, P2);
+    trackMesh('wing-hubs', hub, hubMat);
+    hubsGroup.add(hub);
+
+    const bolt = new THREE.Mesh(boltHeadGeo, bearingMat);
+    bolt.position.set(s * PY, 40.3, P2);
+    trackMesh('wing-hubs', bolt, bearingMat);
+    hubsGroup.add(bolt);
+  }
+
+  // 7. Parallelogram Drive Linkage (horn arms, hub arms, 20 mm piano-wire links)
+  const linkageGroup = registerGroup('drive-linkage');
+  const makeLinkCyl = (r: number, len: number) => {
+    const g = new THREE.CylinderGeometry(r, r, len, 12);
+    disposables.push(() => g.dispose());
+    const m = new THREE.Mesh(g, linkMat);
+    m.userData.len = len;
+    trackMesh('drive-linkage', m, linkMat);
+    linkageGroup.add(m);
+    return m;
+  };
+
+  // 8. Carbon Rods (4 per wing = 8 total) & 9. Foil Panels (3 per wing = 6 total)
+  const rodsGroup = registerGroup('carbon-rods');
+  const foilGroup = registerGroup('foil-panels');
+
+  const rodGeo = new THREE.CylinderGeometry(1.0, 1.0, L, 12);
+  const sparGeo = new THREE.CylinderGeometry(1.5, 1.5, L, 12);
+  disposables.push(() => rodGeo.dispose(), () => sparGeo.dispose());
+
+  interface WingSideRefs {
+    s: number;
+    rods: THREE.Mesh[];
+    foilGeo: THREE.BufferGeometry;
+    horn: THREE.Mesh;
+    link: THREE.Mesh;
+    hubArm: THREE.Mesh;
+  }
+
+  const wings: WingSideRefs[] = [-1, 1].map((s) => {
+    const rods = [0, 1, 2, 3].map((k) => {
+      const m = new THREE.Mesh(k === 0 || k === 3 ? sparGeo : rodGeo, rodMat);
+      m.userData.len = L;
+      trackMesh('carbon-rods', m, rodMat);
+      rodsGroup.add(m);
+      return m;
+    });
+
+    const foilGeo = new THREE.BufferGeometry();
+    foilGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(36), 3));
+    foilGeo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11]);
+    const foilMesh = new THREE.Mesh(foilGeo, foilMat);
+    foilMesh.frustumCulled = false;
+    trackMesh('foil-panels', foilMesh, foilMat);
+    foilGroup.add(foilMesh);
+    disposables.push(() => foilGeo.dispose());
+
+    const horn = makeLinkCyl(1.3, ARM);
+    const link = makeLinkCyl(0.85, 20);
+    const hubArm = makeLinkCyl(1.3, ARM);
+
+    return { s, rods, foilGeo, horn, link, hubArm };
+  });
+
+  // Exploded View Leader Lines & Labels
+  const leaderGroup = new THREE.Group();
+  leaderGroup.name = 'ExplodeLeaders';
+  leaderGroup.visible = false;
+  rootGroup.add(leaderGroup);
+
+  const leaderMat = new THREE.LineDashedMaterial({
+    color: 0x00e5ff,
+    dashSize: 5,
+    gapSize: 3.5,
+    transparent: true,
+    opacity: 0.78,
+  });
+  disposables.push(() => leaderMat.dispose());
+
+  interface LeaderSpec {
+    partId: WingPartId;
+    anchor: THREE.Vector3;
+    label: string;
+    labelOffset: THREE.Vector3;
+  }
+
+  const leaderSpecs: LeaderSpec[] = [
+    { partId: 'fuselage-upper', anchor: new THREE.Vector3(0, 28, 70), label: 'Upper Hull', labelOffset: new THREE.Vector3(-42, 32, 0) },
+    { partId: 'fuselage-lower', anchor: new THREE.Vector3(0, 8, 70), label: 'Lower Hull', labelOffset: new THREE.Vector3(-42, 0, 0) },
+    { partId: 'belly-pad', anchor: new THREE.Vector3(0, -4, 80), label: 'Belly Pad', labelOffset: new THREE.Vector3(38, -6, 0) },
+    { partId: 'servos', anchor: new THREE.Vector3(7.2, 22, 5), label: 'SG90 Servos', labelOffset: new THREE.Vector3(46, 22, -10) },
+    { partId: 'drive-linkage', anchor: new THREE.Vector3(-7.2, 38, 10), label: 'Drive Links', labelOffset: new THREE.Vector3(-56, 38, -10) },
+    { partId: 'wing-hubs', anchor: new THREE.Vector3(7.2, 38, 20), label: 'Hubs & MR83ZZ', labelOffset: new THREE.Vector3(56, 38, 10) },
+    { partId: 'rear-posts', anchor: new THREE.Vector3(7.2, 38, 170), label: 'Rear Posts', labelOffset: new THREE.Vector3(48, 38, 170) },
+    { partId: 'carbon-rods', anchor: new THREE.Vector3(-75, 38.5, 65), label: 'Carbon Rods', labelOffset: new THREE.Vector3(-95, 42, 75) },
+    { partId: 'foil-panels', anchor: new THREE.Vector3(75, 38.5, 85), label: 'Foil Panels', labelOffset: new THREE.Vector3(95, 42, 85) },
+  ];
+
+  const leaderItems = leaderSpecs.map((spec) => {
+    const geo = new THREE.BufferGeometry().setFromPoints([spec.anchor.clone(), spec.anchor.clone()]);
+    const line = new THREE.Line(geo, leaderMat);
+    line.computeLineDistances();
+    const { sprite, dispose } = createFloatingLabel(spec.label);
+    leaderGroup.add(line, sprite);
+    disposables.push(() => {
+      geo.dispose();
+      dispose();
+    });
+    return { spec, geo, line, sprite };
+  });
+
+  // Explosion vectors for each part group
+  const explodeOffsets: Record<WingPartId, THREE.Vector3> = {
+    'fuselage-upper': new THREE.Vector3(0, 62, 0),
+    'fuselage-lower': new THREE.Vector3(0, -52, 0),
+    'belly-pad': new THREE.Vector3(0, -105, 0),
+    'servos': new THREE.Vector3(0, 32, -26),
+    'drive-linkage': new THREE.Vector3(0, 96, -8),
+    'wing-hubs': new THREE.Vector3(0, 128, 12),
+    'rear-posts': new THREE.Vector3(0, 102, 16),
+    'carbon-rods': new THREE.Vector3(0, 160, 0),
+    'foil-panels': new THREE.Vector3(0, 196, 0),
+  };
+
+  let currentServo = 90;
+  let currentExplode = 0;
+
+  const updateServoAngle = (servoDeg: number) => {
+    currentServo = Math.max(0, Math.min(90, servoDeg));
+    const phi = ((90 - currentServo) * Math.PI) / 180;
+    const angles = [0, 1, 2, 3].map((k) => phi + ((Math.PI / 2 - phi) * k) / 3);
+
+    const pt = (s: number, ang: number, r: number, dy = 0, z0 = P2) =>
+      new THREE.Vector3(s * (PY + r * Math.cos(ang)), ZW + dy, z0 + r * Math.sin(ang));
+
+    for (const w of wings) {
+      w.rods.forEach((rod, k) => {
+        setCylinderBetween(rod, pt(w.s, angles[k], 0), pt(w.s, angles[k], L));
+      });
+
+      const pos = w.foilGeo.attributes.position as THREE.BufferAttribute;
+      for (let k = 0; k < 3; k++) {
+        const gap = ((angles[k + 1] - angles[k]) * 180) / Math.PI;
+        const dz = 3 * Math.min(gap / 30, 1) * (k % 2 ? 1 : -1);
+        const quad = [
+          pt(w.s, angles[k], 12),
+          pt(w.s, angles[k], L),
+          pt(w.s, angles[k + 1], L),
+          pt(w.s, angles[k + 1], 12),
+        ];
+        quad.forEach((v, i) => pos.setXYZ(k * 4 + i, v.x, v.y + dz, v.z));
+      }
+      pos.needsUpdate = true;
+      w.foilGeo.computeVertexNormals();
+
+      const y = 37.8;
+      const s0 = new THREE.Vector3(w.s * PY, y, 0);
+      const t1 = pt(w.s, phi, ARM, 0, 0);
+      const t1y = new THREE.Vector3(t1.x, y, t1.z);
+      const s2 = new THREE.Vector3(w.s * PY, y + 1.2, P2);
+      const t2 = pt(w.s, phi, ARM, 0, P2);
+      const t2y = new THREE.Vector3(t2.x, y + 1.2, t2.z);
+
+      setCylinderBetween(w.horn, s0, t1y);
+      setCylinderBetween(w.hubArm, s2, t2y);
+      setCylinderBetween(w.link, t1y, t2y);
+    }
+  };
+
+  const updateExplosion = (progress: number) => {
+    currentExplode = Math.max(0, Math.min(1, progress));
+    const ease = 1 - Math.pow(1 - currentExplode, 3);
+
+    (Object.keys(explodeOffsets) as WingPartId[]).forEach((id) => {
+      const grp = partGroups.get(id);
+      if (grp) {
+        grp.position.copy(explodeOffsets[id]).multiplyScalar(ease);
+      }
+    });
+
+    const showLeaders = currentExplode > 0.04;
+    leaderGroup.visible = showLeaders;
+    if (showLeaders) {
+      leaderItems.forEach(({ spec, geo, line, sprite }) => {
+        const offset = explodeOffsets[spec.partId].clone().multiplyScalar(ease);
+        const endPt = spec.anchor.clone().add(offset);
+        const attr = geo.attributes.position as THREE.BufferAttribute;
+        attr.setXYZ(0, spec.anchor.x, spec.anchor.y, spec.anchor.z);
+        attr.setXYZ(1, endPt.x, endPt.y, endPt.z);
+        attr.needsUpdate = true;
+        line.computeLineDistances();
+
+        sprite.position.set(
+          spec.labelOffset.x + offset.x * 0.45,
+          endPt.y + 8,
+          spec.labelOffset.z + offset.z * 0.45
+        );
+      });
+    }
+  };
+
+  const setSeeThrough = (enabled: boolean) => {
+    [upperHullMat, lowerHullMat].forEach((m) => {
+      m.transparent = enabled;
+      m.opacity = enabled ? 0.24 : 1.0;
+      m.depthWrite = !enabled;
+      m.needsUpdate = true;
+    });
+  };
+
+  const setWireframe = (enabled: boolean) => {
+    meshRecords.forEach(({ baseMat }) => {
+      baseMat.wireframe = enabled;
+    });
+  };
+
+  let activeSelected: WingPartId | null = null;
+  let activeHovered: WingPartId | null = null;
+
+  const highlightPart = (partId: WingPartId | null, hoveredId?: WingPartId | null) => {
+    activeSelected = partId;
+    if (hoveredId !== undefined) activeHovered = hoveredId;
+    meshRecords.forEach(({ partId: pid, baseMat }) => {
+      if (pid === activeSelected) {
+        baseMat.emissive.setHex(0x0088aa);
+        baseMat.emissiveIntensity = 0.65;
+      } else if (pid === activeHovered) {
+        baseMat.emissive.setHex(0x005577);
+        baseMat.emissiveIntensity = 0.4;
+      } else {
+        baseMat.emissive.setHex(0x000000);
+        baseMat.emissiveIntensity = 0;
+      }
+    });
+  };
+
+  const updateHighlightAnimation = (elapsedSec: number) => {
+    if (!activeSelected) return;
+    const pulse = 0.48 + 0.22 * Math.sin(elapsedSec * 4.0);
+    meshRecords.forEach(({ partId, baseMat }) => {
+      if (partId === activeSelected) {
+        baseMat.emissiveIntensity = pulse;
+      }
+    });
+  };
+
+  const setPartVisibility = (partId: WingPartId, visible: boolean) => {
+    const grp = partGroups.get(partId);
+    if (grp) grp.visible = visible;
+  };
+
+  const getPartWorldCenter = (partId: WingPartId) => {
+    const grp = partGroups.get(partId);
+    if (!grp) return null;
+    const box = new THREE.Box3().setFromObject(grp);
+    if (box.isEmpty()) return null;
+    const c = new THREE.Vector3();
+    box.getCenter(c);
+    return c;
+  };
+
+  updateServoAngle(90);
+  updateExplosion(0);
+
+  return {
+    rootGroup,
+    updateServoAngle,
+    updateExplosion,
+    setSeeThrough,
+    setWireframe,
+    highlightPart,
+    updateHighlightAnimation,
+    setPartVisibility,
+    getPartWorldCenter,
+    dispose: () => disposables.forEach((fn) => fn()),
+    stlLoadedPromise,
+  };
+}
