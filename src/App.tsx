@@ -63,6 +63,11 @@ export default function App() {
   const [gestureError, setGestureError] = useState<string | null>(null);
   const [stlError, setStlError] = useState<string | null>(null);
   const gestureInputRef = useRef<GestureCameraInput>({ rotateDeltaX: 0, zoomDelta: 0, active: false });
+  const servoAngleRef = useRef<number>(90);
+
+  useEffect(() => {
+    servoAngleRef.current = servoAngle;
+  }, [servoAngle]);
 
   const selectedPart = WING_PARTS.find((p) => p.id === selectedPartId) || null;
 
@@ -73,25 +78,25 @@ export default function App() {
     let lastT = performance.now();
 
     const step = (t: number) => {
-      const dt = Math.min((t - lastT) / 1000, 0.05);
+      const dt = Math.min((t - lastT) / 1000, 0.25);
       lastT = t;
 
       if (isAutoCycling) {
-        setServoAngle(45 + 45 * Math.sin(t / 700));
+        const next = 45 + 45 * Math.sin(t / 700);
+        servoAngleRef.current = next;
+        setServoAngle(next);
         rafId = requestAnimationFrame(step);
       } else if (wingTargetAngle !== null) {
-        let reached = false;
-        setServoAngle((prev) => {
-          const diff = wingTargetAngle - prev;
-          if (Math.abs(diff) <= 0.6) {
-            reached = true;
-            return wingTargetAngle;
-          }
-          return prev + Math.sign(diff) * Math.min(Math.abs(diff), 110 * dt);
-        });
-        if (reached) {
+        const prev = servoAngleRef.current;
+        const diff = wingTargetAngle - prev;
+        if (Math.abs(diff) <= 0.6) {
+          servoAngleRef.current = wingTargetAngle;
+          setServoAngle(wingTargetAngle);
           setWingTargetAngle(null);
         } else {
+          const next = prev + Math.sign(diff) * Math.min(Math.abs(diff), 120 * dt);
+          servoAngleRef.current = next;
+          setServoAngle(next);
           rafId = requestAnimationFrame(step);
         }
       }
