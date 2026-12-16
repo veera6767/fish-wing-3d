@@ -16,10 +16,12 @@ import {
   X,
   RefreshCw,
 } from 'lucide-react';
-import { CameraPreset } from '../types';
+import { CameraPreset, DesignId } from '../types';
 import { PROJECT_SUMMARY } from '../data/wingData';
 
 interface ControlBarProps {
+  designId: DesignId;
+  onSelectDesign: (id: DesignId) => void;
   servoAngle: number;
   onServoAngleChange: (deg: number) => void;
   onOpenWings: () => void;
@@ -49,6 +51,8 @@ interface ControlBarProps {
 }
 
 export const ControlBar: React.FC<ControlBarProps> = ({
+  designId,
+  onSelectDesign,
   servoAngle,
   onServoAngleChange,
   onOpenWings,
@@ -88,8 +92,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
       <div className="absolute bottom-0 right-0 w-2.5 h-2.5 border-b-2 border-r-2 border-cyan-400/60 pointer-events-none rounded-br-sm" />
 
       {/* Top Row: Wing Servo Controls & Exploded View */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        {/* Servo Angle Slider + Open / Close / Auto-cycle */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/55 border border-cyan-500/20 font-tech text-xs">
           <span className="text-[10px] text-cyan-400 uppercase tracking-wider">Wing Servo</span>
           <input
@@ -137,7 +140,6 @@ export const ControlBar: React.FC<ControlBarProps> = ({
           </div>
         </div>
 
-        {/* Exploded View Toggle + Separation Slider */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -169,16 +171,47 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         </div>
       </div>
 
-      {/* Bottom Row: Camera Presets + Zoom + View Toggles + Gesture + Fullscreen */}
+      {/* Middle Row: Two-button Segmented Design Switch + Camera Presets + View Toggles */}
       <div className="flex flex-wrap items-center justify-between gap-2 font-tech text-xs">
+        {/* Segmented Design Switcher */}
+        <div
+          role="group"
+          aria-label="Fuselage design switcher"
+          title="Switch fuselage design (Hotkey: D)"
+          className="inline-flex rounded-lg p-0.5 bg-black/70 border border-cyan-500/30 w-full sm:w-auto"
+        >
+          <button
+            type="button"
+            onClick={() => onSelectDesign('wind-tunnel')}
+            className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+              designId === 'wind-tunnel'
+                ? 'bg-[#00E5FF] text-black shadow-[0_0_12px_rgba(0,229,255,0.45)]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Wind-tunnel fuselage
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectDesign('original')}
+            className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+              designId === 'original'
+                ? 'bg-[#00E5FF] text-black shadow-[0_0_12px_rgba(0,229,255,0.45)]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Original box fuselage
+          </button>
+        </div>
+
         {/* Camera Presets */}
         <div className="flex items-center gap-1 overflow-x-auto py-0.5">
-          <span className="text-[10px] uppercase text-cyan-400/60 px-1 hidden lg:inline">Camera:</span>
+          <span className="text-[10px] uppercase text-cyan-400/60 px-1 hidden xl:inline">Camera:</span>
           <button
             type="button"
             onClick={() => onSelectPreset('fit')}
             title="Auto-Fit Bounding Box (Hotkey: 0)"
-            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-200 hover:text-[#00E5FF] border border-cyan-500/20 flex items-center gap-1 cursor-pointer"
+            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-200 hover:text-[#00E5FF] border border-cyan-500/20 flex items-center gap-1 cursor-pointer shrink-0"
           >
             <Focus className="w-3 h-3 text-[#00E5FF]" />
             <span>Fit (0)</span>
@@ -187,7 +220,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
             type="button"
             onClick={() => onSelectPreset('top')}
             title="Top View (Hotkey: 1)"
-            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer"
+            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer shrink-0"
           >
             Top (1)
           </button>
@@ -195,7 +228,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
             type="button"
             onClick={() => onSelectPreset('side')}
             title="Side View (Hotkey: 2)"
-            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer"
+            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer shrink-0"
           >
             Side (2)
           </button>
@@ -203,7 +236,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
             type="button"
             onClick={() => onSelectPreset('front')}
             title="Front View (Hotkey: 3)"
-            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer"
+            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer shrink-0"
           >
             Front (3)
           </button>
@@ -211,20 +244,20 @@ export const ControlBar: React.FC<ControlBarProps> = ({
             type="button"
             onClick={() => onSelectPreset('servo-bay')}
             title="Servo Bay Close-up (Hotkey: 4)"
-            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer"
+            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer shrink-0"
           >
             Servo Bay (4)
           </button>
           <button
             type="button"
             onClick={() => onSelectPreset('wing-hub')}
-            title="Wing Hub & Link Close-up (Hotkey: 5)"
-            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer"
+            title={designId === 'original' ? 'Wing Hub on Servo Shaft (Hotkey: 5)' : 'Wing Hub & Link Close-up (Hotkey: 5)'}
+            className="px-2 py-1 rounded bg-black/45 hover:bg-cyan-950/40 text-slate-300 hover:text-[#00E5FF] border border-cyan-500/20 cursor-pointer shrink-0"
           >
             Wing Hub (5)
           </button>
 
-          <div className="flex items-center gap-1 border-l border-cyan-500/20 pl-1.5 ml-0.5">
+          <div className="flex items-center gap-1 border-l border-cyan-500/20 pl-1.5 ml-0.5 shrink-0">
             <button
               type="button"
               onClick={onZoomIn}

@@ -9,6 +9,12 @@ Interactive 3D engineering inspector for the **Foil Folding Wing** wind-tunnel t
 ## About the Project
 Inspired by flying-fish-style drones whose wings fold for compact stowage and fan open for flight, this wind-tunnel test model uses a lofted two-half PLA/PETG fuselage (`cad/fuselage_upper.stl` and `cad/fuselage_lower.stl`), twin SG90 servos driving a 1:1 parallelogram linkage, dedicated MR83ZZ ball-bearing wing pivots, 2 mm carbon-fibre spars/ribs, and a 3-panel aluminium foil membrane.
 
+## Two Designs
+Use the **Wind-tunnel fuselage** / **Original box fuselage** switch at the bottom of the screen (or press `D`) to compare both iterations without reloading the page:
+- **Wind-tunnel fuselage (default):** https://veera6767.github.io/fish-wing-3d/ — `280 × 40 × 36 mm` lofted superellipse fuselage with belly strut pad, tail sting socket, and wings pivoted at `z = 20 mm` on M3 bolts + `2× MR83ZZ` bearings driven by a 10 mm / 20 mm parallelogram linkage.
+- **Original box fuselage:** https://veera6767.github.io/fish-wing-3d/?design=original — `200 × 32 × 24 mm` semi-transparent box fuselage with a servo deck (`14.4 mm` shaft spacing) where the wings mount straight onto the SG90 output shafts (`z = 0 mm`, wing plane `37 mm`, end posts `z = 150 mm`) with no drive link or separate bearings.
+- **Main difference:** On the original box fuselage, aerodynamic lift loads the wing root as a bending moment directly into the SG90 plastic output bearings. The wind-tunnel design moves the wing pivots onto dedicated MR83ZZ bearings (`z = 20 mm`) so the servos only steer through the linkage.
+
 ## Features
 - **Interactive 3D STL + Kinematic Viewer**: Orbit, zoom, hover highlight with floating HUD label, and click any subsystem (`Upper Fuselage`, `Lower Fuselage`, `Belly Pad`, `Rear Posts`, `SG90 Servos`, `Drive Linkage`, `Wing Hubs & Bearings`, `Carbon Rods`, `Foil Panels`) to inspect it.
 - **Wing Kinematics Controls**: `0°`–`90°` servo slider plus **Open (90°)**, **Close (0°)**, and **Auto-cycle** buttons with live readout of servo angle, wing sweep $\phi = 90^\circ - \text{servo}$, and span $2 \times (7.2 + 150 \cos\phi)$ mm.

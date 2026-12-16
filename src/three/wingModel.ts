@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
-import { WingPartId } from '../types';
+import { DesignConfig, WingPartId } from '../types';
 
 const L = 150;
 const PY = 7.2;
 const ARM = 10;
-const P2 = 20;
-const ZW = 38.5;
 
 export interface BuiltWingModel {
+  config: DesignConfig;
   rootGroup: THREE.Group;
   updateServoAngle: (servoDeg: number) => void;
   updateExplosion: (progress: number) => void;
@@ -17,7 +16,6 @@ export interface BuiltWingModel {
   highlightPart: (partId: WingPartId | null, hoveredId?: WingPartId | null) => void;
   updateHighlightAnimation: (elapsedSec: number) => void;
   setPartVisibility: (partId: WingPartId, visible: boolean) => void;
-  getPartWorldCenter: (partId: WingPartId) => THREE.Vector3 | null;
   dispose: () => void;
   stlLoadedPromise: Promise<void>;
 }
@@ -82,9 +80,12 @@ function setCylinderBetween(mesh: THREE.Mesh, p0: THREE.Vector3, p1: THREE.Vecto
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
 }
 
-export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingModel {
+export function buildWingModel(
+  config: DesignConfig,
+  onStlError?: (msg: string) => void
+): BuiltWingModel {
   const rootGroup = new THREE.Group();
-  rootGroup.name = 'FoilFoldingWingRoot';
+  rootGroup.name = `FoilFoldingWing_${config.id}`;
 
   const disposables: (() => void)[] = [];
   const meshRecords: RegisteredMeshRecord[] = [];
@@ -105,27 +106,11 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     meshRecords.push({ partId, mesh, baseMat: mat });
   };
 
-  // Materials
-  const upperHullMat = new THREE.MeshStandardMaterial({
-    color: 0xc2cde0,
-    roughness: 0.42,
-    metalness: 0.12,
-    side: THREE.DoubleSide,
-  });
-  const lowerHullMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa8be,
-    roughness: 0.48,
-    metalness: 0.12,
-    side: THREE.DoubleSide,
-  });
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55, metalness: 0.25 });
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a024, roughness: 0.3, metalness: 0.85 });
+  // Shared materials
   const postMat = new THREE.MeshStandardMaterial({ color: 0x8b95a5, roughness: 0.45, metalness: 0.2 });
   const servoMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.38, metalness: 0.15 });
   const servoSplineMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.8 });
-  const linkMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3, metalness: 0.45 });
   const hubMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.25 });
-  const bearingMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.2, metalness: 0.9 });
   const rodMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.35, metalness: 0.35 });
   const foilMat = new THREE.MeshStandardMaterial({
     color: 0xd6dce5,
@@ -134,109 +119,155 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     side: THREE.DoubleSide,
   });
 
-  [
-    upperHullMat,
-    lowerHullMat,
-    padMat,
-    brassMat,
-    postMat,
-    servoMat,
-    servoSplineMat,
-    linkMat,
-    hubMat,
-    bearingMat,
-    rodMat,
-    foilMat,
-  ].forEach((m) => disposables.push(() => m.dispose()));
-
-  // 1 & 2. Upper & Lower Fuselage Halves (loaded from STL in public/models/)
-  const upperGroup = registerGroup('fuselage-upper');
-  const lowerGroup = registerGroup('fuselage-lower');
-
-  // CadQuery (x=aft, y=sideways, z=up) -> Three.js (X=sideways, Y=up, Z=aft)
-  const cqToThree = new THREE.Matrix4().set(
-    0, 1, 0, 0,
-    0, 0, 1, 0,
-    1, 0, 0, 0,
-    0, 0, 0, 1
+  disposables.push(
+    () => postMat.dispose(),
+    () => servoMat.dispose(),
+    () => servoSplineMat.dispose(),
+    () => hubMat.dispose(),
+    () => rodMat.dispose(),
+    () => foilMat.dispose()
   );
 
-  const stlLoader = new STLLoader();
-  const baseUrl = import.meta.env.BASE_URL || '/';
+  // Fuselage materials & STL/Box builders
+  const hullMats: THREE.MeshStandardMaterial[] = [];
+  let boxMat: THREE.MeshStandardMaterial | null = null;
+  let stlLoadedPromise: Promise<void> = Promise.resolve();
 
-  const loadStlInto = (
-    filename: string,
-    group: THREE.Group,
-    partId: WingPartId,
-    material: THREE.MeshStandardMaterial
-  ) =>
-    new Promise<void>((resolve) => {
-      stlLoader.load(
-        `${baseUrl}models/${filename}`,
-        (geometry) => {
-          geometry.applyMatrix4(cqToThree);
-          geometry.computeVertexNormals();
-          const mesh = new THREE.Mesh(geometry, material);
-          trackMesh(partId, mesh, material);
-          group.add(mesh);
-          disposables.push(() => geometry.dispose());
-          resolve();
-        },
-        undefined,
-        (err) => {
-          const msg = `Failed to load STL ${filename}: ${err instanceof Error ? err.message : String(err)}`;
-          console.error(msg);
-          onStlError?.(msg);
-          resolve();
-        }
-      );
+  if (config.fuselageType === 'stl') {
+    const upperHullMat = new THREE.MeshStandardMaterial({
+      color: 0xc2cde0,
+      roughness: 0.42,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
     });
+    const lowerHullMat = new THREE.MeshStandardMaterial({
+      color: 0x9aa8be,
+      roughness: 0.48,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
+    });
+    const padMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55, metalness: 0.25 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a024, roughness: 0.3, metalness: 0.85 });
 
-  const stlLoadedPromise = Promise.all([
-    loadStlInto('fuselage_upper.stl', upperGroup, 'fuselage-upper', upperHullMat),
-    loadStlInto('fuselage_lower.stl', lowerGroup, 'fuselage-lower', lowerHullMat),
-  ]).then(() => undefined);
+    hullMats.push(upperHullMat, lowerHullMat);
+    disposables.push(
+      () => upperHullMat.dispose(),
+      () => lowerHullMat.dispose(),
+      () => padMat.dispose(),
+      () => brassMat.dispose()
+    );
 
-  // 3. Belly Strut Pad (30x30 mm at Z=80, 4x M3 heat-set inserts on 20x20 mm)
-  const bellyGroup = registerGroup('belly-pad');
-  const padGeo = new THREE.BoxGeometry(30, 5, 30);
-  const padMesh = new THREE.Mesh(padGeo, padMat);
-  padMesh.position.set(0, -4.5, 80);
-  trackMesh('belly-pad', padMesh, padMat);
-  bellyGroup.add(padMesh);
-  disposables.push(() => padGeo.dispose());
+    const upperGroup = registerGroup('fuselage-upper');
+    const lowerGroup = registerGroup('fuselage-lower');
 
-  const insertGeo = new THREE.CylinderGeometry(2.1, 2.1, 5.4, 16);
-  disposables.push(() => insertGeo.dispose());
-  for (const dx of [-10, 10]) {
-    for (const dz of [-10, 10]) {
-      const ins = new THREE.Mesh(insertGeo, brassMat);
-      ins.position.set(dx, -4.6, 80 + dz);
-      trackMesh('belly-pad', ins, brassMat);
-      bellyGroup.add(ins);
+    const cqToThree = new THREE.Matrix4().set(
+      0, 1, 0, 0,
+      0, 0, 1, 0,
+      1, 0, 0, 0,
+      0, 0, 0, 1
+    );
+
+    const stlLoader = new STLLoader();
+    const baseUrl = import.meta.env.BASE_URL || '/';
+
+    const loadStlInto = (
+      filename: string,
+      group: THREE.Group,
+      partId: WingPartId,
+      material: THREE.MeshStandardMaterial
+    ) =>
+      new Promise<void>((resolve) => {
+        stlLoader.load(
+          `${baseUrl}models/${filename}`,
+          (geometry) => {
+            geometry.applyMatrix4(cqToThree);
+            geometry.computeVertexNormals();
+            const mesh = new THREE.Mesh(geometry, material);
+            trackMesh(partId, mesh, material);
+            group.add(mesh);
+            disposables.push(() => geometry.dispose());
+            resolve();
+          },
+          undefined,
+          (err) => {
+            const msg = `Failed to load STL ${filename}: ${err instanceof Error ? err.message : String(err)}`;
+            console.error(msg);
+            onStlError?.(msg);
+            resolve();
+          }
+        );
+      });
+
+    stlLoadedPromise = Promise.all([
+      loadStlInto('fuselage_upper.stl', upperGroup, 'fuselage-upper', upperHullMat),
+      loadStlInto('fuselage_lower.stl', lowerGroup, 'fuselage-lower', lowerHullMat),
+    ]).then(() => undefined);
+
+    // Belly Strut Pad (30x30 mm at Z=80, 4x M3 inserts on 20x20 mm)
+    const bellyGroup = registerGroup('belly-pad');
+    const padGeo = new THREE.BoxGeometry(30, 5, 30);
+    const padMesh = new THREE.Mesh(padGeo, padMat);
+    padMesh.position.set(0, -4.5, 80);
+    trackMesh('belly-pad', padMesh, padMat);
+    bellyGroup.add(padMesh);
+    disposables.push(() => padGeo.dispose());
+
+    const insertGeo = new THREE.CylinderGeometry(2.1, 2.1, 5.4, 16);
+    disposables.push(() => insertGeo.dispose());
+    for (const dx of [-10, 10]) {
+      for (const dz of [-10, 10]) {
+        const ins = new THREE.Mesh(insertGeo, brassMat);
+        ins.position.set(dx, -4.6, 80 + dz);
+        trackMesh('belly-pad', ins, brassMat);
+        bellyGroup.add(ins);
+      }
     }
+  } else {
+    // Original box fuselage: 32 wide x 24 tall x 200 long, ~35% opacity centered at (0, 12, 70)
+    boxMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+      roughness: 0.45,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+    });
+    disposables.push(() => boxMat!.dispose());
+
+    const boxGroup = registerGroup('box-fuselage');
+    const boxGeo = new THREE.BoxGeometry(32, 24, 200);
+    const boxMesh = new THREE.Mesh(boxGeo, boxMat);
+    boxMesh.position.set(0, 12, 70);
+    boxMesh.castShadow = false;
+    boxMesh.userData.partId = 'box-fuselage';
+    boxMesh.receiveShadow = true;
+    meshRecords.push({ partId: 'box-fuselage', mesh: boxMesh, baseMat: boxMat });
+    boxGroup.add(boxMesh);
+    disposables.push(() => boxGeo.dispose());
   }
 
-  // 4. Wing End Posts (x2 at Z=170, X=+/-7.2)
+  // Wing End Posts
   const postsGroup = registerGroup('rear-posts');
-  const postCapGeo = new THREE.CylinderGeometry(3.1, 3.1, 7.5, 24);
-  const postSocketGeo = new THREE.CylinderGeometry(1.2, 1.2, 1.5, 16);
+  const postCapGeo = new THREE.CylinderGeometry(config.postRadius, config.postRadius, config.postHeight, 24);
+  const postSocketGeo = new THREE.CylinderGeometry(1.1, 1.1, 1.4, 16);
   disposables.push(() => postCapGeo.dispose(), () => postSocketGeo.dispose());
   for (const s of [-1, 1]) {
     const post = new THREE.Mesh(postCapGeo, postMat);
-    post.position.set(s * PY, 37.5, P2 + L);
+    post.position.set(s * PY, config.postY, config.endPostZ);
     trackMesh('rear-posts', post, postMat);
     postsGroup.add(post);
 
     const sock = new THREE.Mesh(postSocketGeo, rodMat);
-    sock.position.set(s * PY, 41.3, P2 + L);
+    sock.position.set(s * PY, config.postY + config.postHeight / 2 + 0.4, config.endPostZ);
     trackMesh('rear-posts', sock, rodMat);
     postsGroup.add(sock);
   }
 
-  // 5. SG90 Micro Servos (x2 at X=+/-7.2, Z=0)
+  // Twin SG90 Micro Servos (shafts at x=+/-7.2, z=0)
   const servosGroup = registerGroup('servos');
-  const servoBodyGeo = new THREE.BoxGeometry(12.2, 22.7, 23);
+  const servoHeight = config.id === 'original' ? 23 : 22.7;
+  const servoBodyGeo = new THREE.BoxGeometry(12.2, servoHeight, 23);
   const servoEarGeo = new THREE.BoxGeometry(12.2, 2.5, 32);
   const servoCapGeo = new THREE.CylinderGeometry(5.8, 5.8, 4, 24);
   const splineGeo = new THREE.CylinderGeometry(2.3, 2.3, 4, 16);
@@ -249,74 +280,89 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
 
   for (const s of [-1, 1]) {
     const body = new THREE.Mesh(servoBodyGeo, servoMat);
-    body.position.set(s * PY, 22.15, 5.5);
+    body.position.set(s * PY, config.servoY, 5.5);
     trackMesh('servos', body, servoMat);
     servosGroup.add(body);
 
     const ear = new THREE.Mesh(servoEarGeo, servoMat);
-    ear.position.set(s * PY, 27.5, 5.5);
+    ear.position.set(s * PY, config.servoY + 5.5, 5.5);
     trackMesh('servos', ear, servoMat);
     servosGroup.add(ear);
 
     const cap = new THREE.Mesh(servoCapGeo, servoMat);
-    cap.position.set(s * PY, 33.5, 0);
+    cap.position.set(s * PY, config.servoY + 11.4, 0);
     trackMesh('servos', cap, servoMat);
     servosGroup.add(cap);
 
     const spline = new THREE.Mesh(splineGeo, servoSplineMat);
-    spline.position.set(s * PY, 36.2, 0);
+    spline.position.set(s * PY, config.servoY + 14.0, 0);
     trackMesh('servos', spline, servoSplineMat);
     servosGroup.add(spline);
   }
 
-  // 6. Wing Pivot Hubs & Bearings (x2 at Z=20, X=+/-7.2)
+  // Wing Pivot Hubs (plus bearings for wind-tunnel design)
   const hubsGroup = registerGroup('wing-hubs');
-  const hubGeo = new THREE.CylinderGeometry(6.5, 6.5, 2.4, 24);
-  const bossRingGeo = new THREE.CylinderGeometry(5, 5, 3.5, 24);
-  const bearingGeo = new THREE.CylinderGeometry(4, 4, 3, 20);
-  const boltHeadGeo = new THREE.CylinderGeometry(2.6, 2.6, 2.5, 6);
-  disposables.push(
-    () => hubGeo.dispose(),
-    () => bossRingGeo.dispose(),
-    () => bearingGeo.dispose(),
-    () => boltHeadGeo.dispose()
-  );
+  const hubGeo = new THREE.CylinderGeometry(6.5, 6.5, config.hubHeight, 24);
+  disposables.push(() => hubGeo.dispose());
 
-  for (const s of [-1, 1]) {
-    const boss = new THREE.Mesh(bossRingGeo, postMat);
-    boss.position.set(s * PY, 35.7, P2);
-    trackMesh('wing-hubs', boss, postMat);
-    hubsGroup.add(boss);
+  let bearingMat: THREE.MeshStandardMaterial | null = null;
+  if (config.hasLink) {
+    bearingMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.2, metalness: 0.9 });
+    const bossRingGeo = new THREE.CylinderGeometry(5, 5, 3.5, 24);
+    const bearingGeo = new THREE.CylinderGeometry(4, 4, 3, 20);
+    const boltHeadGeo = new THREE.CylinderGeometry(2.6, 2.6, 2.5, 6);
+    disposables.push(
+      () => bearingMat!.dispose(),
+      () => bossRingGeo.dispose(),
+      () => bearingGeo.dispose(),
+      () => boltHeadGeo.dispose()
+    );
 
-    const bearing = new THREE.Mesh(bearingGeo, bearingMat);
-    bearing.position.set(s * PY, 38.2, P2);
-    trackMesh('wing-hubs', bearing, bearingMat);
-    hubsGroup.add(bearing);
+    for (const s of [-1, 1]) {
+      const boss = new THREE.Mesh(bossRingGeo, postMat);
+      boss.position.set(s * PY, 35.7, config.pivotZ);
+      trackMesh('wing-hubs', boss, postMat);
+      hubsGroup.add(boss);
 
-    const hub = new THREE.Mesh(hubGeo, hubMat);
-    hub.position.set(s * PY, 37.5, P2);
-    trackMesh('wing-hubs', hub, hubMat);
-    hubsGroup.add(hub);
+      const bearing = new THREE.Mesh(bearingGeo, bearingMat);
+      bearing.position.set(s * PY, 38.2, config.pivotZ);
+      trackMesh('wing-hubs', bearing, bearingMat);
+      hubsGroup.add(bearing);
 
-    const bolt = new THREE.Mesh(boltHeadGeo, bearingMat);
-    bolt.position.set(s * PY, 40.3, P2);
-    trackMesh('wing-hubs', bolt, bearingMat);
-    hubsGroup.add(bolt);
+      const bolt = new THREE.Mesh(boltHeadGeo, bearingMat);
+      bolt.position.set(s * PY, 40.3, config.pivotZ);
+      trackMesh('wing-hubs', bolt, bearingMat);
+      hubsGroup.add(bolt);
+    }
   }
 
-  // 7. Parallelogram Drive Linkage (horn arms, hub arms, 20 mm piano-wire links)
-  const linkageGroup = registerGroup('drive-linkage');
+  for (const s of [-1, 1]) {
+    const hub = new THREE.Mesh(hubGeo, hubMat);
+    hub.position.set(s * PY, config.hubY, config.pivotZ);
+    trackMesh('wing-hubs', hub, hubMat);
+    hubsGroup.add(hub);
+  }
+
+  // Parallelogram Drive Linkage (wind-tunnel only)
+  let linkageGroup: THREE.Group | null = null;
+  let linkMat: THREE.MeshStandardMaterial | null = null;
+  if (config.hasLink) {
+    linkMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3, metalness: 0.45 });
+    disposables.push(() => linkMat!.dispose());
+    linkageGroup = registerGroup('drive-linkage');
+  }
+
   const makeLinkCyl = (r: number, len: number) => {
     const g = new THREE.CylinderGeometry(r, r, len, 12);
     disposables.push(() => g.dispose());
-    const m = new THREE.Mesh(g, linkMat);
+    const m = new THREE.Mesh(g, linkMat!);
     m.userData.len = len;
-    trackMesh('drive-linkage', m, linkMat);
-    linkageGroup.add(m);
+    trackMesh('drive-linkage', m, linkMat!);
+    linkageGroup!.add(m);
     return m;
   };
 
-  // 8. Carbon Rods (4 per wing = 8 total) & 9. Foil Panels (3 per wing = 6 total)
+  // Shared Wing Geometry: Carbon Rods & Foil Panels
   const rodsGroup = registerGroup('carbon-rods');
   const foilGroup = registerGroup('foil-panels');
 
@@ -328,9 +374,9 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     s: number;
     rods: THREE.Mesh[];
     foilGeo: THREE.BufferGeometry;
-    horn: THREE.Mesh;
-    link: THREE.Mesh;
-    hubArm: THREE.Mesh;
+    horn?: THREE.Mesh;
+    link?: THREE.Mesh;
+    hubArm?: THREE.Mesh;
   }
 
   const wings: WingSideRefs[] = [-1, 1].map((s) => {
@@ -351,11 +397,18 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     foilGroup.add(foilMesh);
     disposables.push(() => foilGeo.dispose());
 
-    const horn = makeLinkCyl(1.3, ARM);
-    const link = makeLinkCyl(0.85, 20);
-    const hubArm = makeLinkCyl(1.3, ARM);
+    if (config.hasLink) {
+      return {
+        s,
+        rods,
+        foilGeo,
+        horn: makeLinkCyl(1.3, ARM),
+        link: makeLinkCyl(0.85, 20),
+        hubArm: makeLinkCyl(1.3, ARM),
+      };
+    }
 
-    return { s, rods, foilGeo, horn, link, hubArm };
+    return { s, rods, foilGeo };
   });
 
   // Exploded View Leader Lines & Labels
@@ -380,17 +433,49 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     labelOffset: THREE.Vector3;
   }
 
-  const leaderSpecs: LeaderSpec[] = [
-    { partId: 'fuselage-upper', anchor: new THREE.Vector3(0, 28, 70), label: 'Upper Hull', labelOffset: new THREE.Vector3(-42, 32, 0) },
-    { partId: 'fuselage-lower', anchor: new THREE.Vector3(0, 8, 70), label: 'Lower Hull', labelOffset: new THREE.Vector3(-42, 0, 0) },
-    { partId: 'belly-pad', anchor: new THREE.Vector3(0, -4, 80), label: 'Belly Pad', labelOffset: new THREE.Vector3(38, -6, 0) },
-    { partId: 'servos', anchor: new THREE.Vector3(7.2, 22, 5), label: 'SG90 Servos', labelOffset: new THREE.Vector3(46, 22, -10) },
-    { partId: 'drive-linkage', anchor: new THREE.Vector3(-7.2, 38, 10), label: 'Drive Links', labelOffset: new THREE.Vector3(-56, 38, -10) },
-    { partId: 'wing-hubs', anchor: new THREE.Vector3(7.2, 38, 20), label: 'Hubs & MR83ZZ', labelOffset: new THREE.Vector3(56, 38, 10) },
-    { partId: 'rear-posts', anchor: new THREE.Vector3(7.2, 38, 170), label: 'Rear Posts', labelOffset: new THREE.Vector3(48, 38, 170) },
-    { partId: 'carbon-rods', anchor: new THREE.Vector3(-75, 38.5, 65), label: 'Carbon Rods', labelOffset: new THREE.Vector3(-95, 42, 75) },
-    { partId: 'foil-panels', anchor: new THREE.Vector3(75, 38.5, 85), label: 'Foil Panels', labelOffset: new THREE.Vector3(95, 42, 85) },
-  ];
+  const explodeOffsets: Partial<Record<WingPartId, THREE.Vector3>> =
+    config.id === 'wind-tunnel'
+      ? {
+          'fuselage-upper': new THREE.Vector3(0, 62, 0),
+          'fuselage-lower': new THREE.Vector3(0, -52, 0),
+          'belly-pad': new THREE.Vector3(0, -105, 0),
+          'servos': new THREE.Vector3(0, 32, -26),
+          'drive-linkage': new THREE.Vector3(0, 96, -8),
+          'wing-hubs': new THREE.Vector3(0, 128, 12),
+          'rear-posts': new THREE.Vector3(0, 102, 16),
+          'carbon-rods': new THREE.Vector3(0, 160, 0),
+          'foil-panels': new THREE.Vector3(0, 196, 0),
+        }
+      : {
+          'box-fuselage': new THREE.Vector3(0, -45, 0),
+          'servos': new THREE.Vector3(0, 26, -24),
+          'wing-hubs': new THREE.Vector3(0, 88, 0),
+          'rear-posts': new THREE.Vector3(0, 84, 12),
+          'carbon-rods': new THREE.Vector3(0, 128, 0),
+          'foil-panels': new THREE.Vector3(0, 164, 0),
+        };
+
+  const leaderSpecs: LeaderSpec[] =
+    config.id === 'wind-tunnel'
+      ? [
+          { partId: 'fuselage-upper', anchor: new THREE.Vector3(0, 28, 70), label: 'Upper Hull', labelOffset: new THREE.Vector3(-42, 32, 0) },
+          { partId: 'fuselage-lower', anchor: new THREE.Vector3(0, 8, 70), label: 'Lower Hull', labelOffset: new THREE.Vector3(-42, 0, 0) },
+          { partId: 'belly-pad', anchor: new THREE.Vector3(0, -4, 80), label: 'Belly Pad', labelOffset: new THREE.Vector3(38, -6, 0) },
+          { partId: 'servos', anchor: new THREE.Vector3(7.2, 22, 5), label: 'SG90 Servos', labelOffset: new THREE.Vector3(46, 22, -10) },
+          { partId: 'drive-linkage', anchor: new THREE.Vector3(-7.2, 38, 10), label: 'Drive Links', labelOffset: new THREE.Vector3(-56, 38, -10) },
+          { partId: 'wing-hubs', anchor: new THREE.Vector3(7.2, 38, 20), label: 'Hubs & MR83ZZ', labelOffset: new THREE.Vector3(56, 38, 10) },
+          { partId: 'rear-posts', anchor: new THREE.Vector3(7.2, 38, 170), label: 'Rear Posts', labelOffset: new THREE.Vector3(48, 38, 170) },
+          { partId: 'carbon-rods', anchor: new THREE.Vector3(-75, 38.5, 65), label: 'Carbon Rods', labelOffset: new THREE.Vector3(-95, 42, 75) },
+          { partId: 'foil-panels', anchor: new THREE.Vector3(75, 38.5, 85), label: 'Foil Panels', labelOffset: new THREE.Vector3(95, 42, 85) },
+        ]
+      : [
+          { partId: 'box-fuselage', anchor: new THREE.Vector3(0, 12, 70), label: 'Box Fuselage', labelOffset: new THREE.Vector3(-46, 0, 60) },
+          { partId: 'servos', anchor: new THREE.Vector3(7.2, 19, 5.5), label: 'SG90 Servos', labelOffset: new THREE.Vector3(48, 19, -10) },
+          { partId: 'wing-hubs', anchor: new THREE.Vector3(7.2, 35.5, 0), label: 'Wing Hubs (Shaft)', labelOffset: new THREE.Vector3(56, 36, 0) },
+          { partId: 'rear-posts', anchor: new THREE.Vector3(7.2, 30.5, 150), label: 'End Posts', labelOffset: new THREE.Vector3(48, 32, 150) },
+          { partId: 'carbon-rods', anchor: new THREE.Vector3(-75, 37, 50), label: 'Spars & Ribs', labelOffset: new THREE.Vector3(-95, 40, 65) },
+          { partId: 'foil-panels', anchor: new THREE.Vector3(75, 37, 70), label: 'Foil Panels', labelOffset: new THREE.Vector3(95, 40, 75) },
+        ];
 
   const leaderItems = leaderSpecs.map((spec) => {
     const geo = new THREE.BufferGeometry().setFromPoints([spec.anchor.clone(), spec.anchor.clone()]);
@@ -405,19 +490,6 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     return { spec, geo, line, sprite };
   });
 
-  // Explosion vectors for each part group
-  const explodeOffsets: Record<WingPartId, THREE.Vector3> = {
-    'fuselage-upper': new THREE.Vector3(0, 62, 0),
-    'fuselage-lower': new THREE.Vector3(0, -52, 0),
-    'belly-pad': new THREE.Vector3(0, -105, 0),
-    'servos': new THREE.Vector3(0, 32, -26),
-    'drive-linkage': new THREE.Vector3(0, 96, -8),
-    'wing-hubs': new THREE.Vector3(0, 128, 12),
-    'rear-posts': new THREE.Vector3(0, 102, 16),
-    'carbon-rods': new THREE.Vector3(0, 160, 0),
-    'foil-panels': new THREE.Vector3(0, 196, 0),
-  };
-
   let currentServo = 90;
   let currentExplode = 0;
 
@@ -426,8 +498,8 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     const phi = ((90 - currentServo) * Math.PI) / 180;
     const angles = [0, 1, 2, 3].map((k) => phi + ((Math.PI / 2 - phi) * k) / 3);
 
-    const pt = (s: number, ang: number, r: number, dy = 0, z0 = P2) =>
-      new THREE.Vector3(s * (PY + r * Math.cos(ang)), ZW + dy, z0 + r * Math.sin(ang));
+    const pt = (s: number, ang: number, r: number, dy = 0, z0 = config.pivotZ) =>
+      new THREE.Vector3(s * (PY + r * Math.cos(ang)), config.wingPlaneY + dy, z0 + r * Math.sin(ang));
 
     for (const w of wings) {
       w.rods.forEach((rod, k) => {
@@ -449,17 +521,19 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
       pos.needsUpdate = true;
       w.foilGeo.computeVertexNormals();
 
-      const y = 37.8;
-      const s0 = new THREE.Vector3(w.s * PY, y, 0);
-      const t1 = pt(w.s, phi, ARM, 0, 0);
-      const t1y = new THREE.Vector3(t1.x, y, t1.z);
-      const s2 = new THREE.Vector3(w.s * PY, y + 1.2, P2);
-      const t2 = pt(w.s, phi, ARM, 0, P2);
-      const t2y = new THREE.Vector3(t2.x, y + 1.2, t2.z);
+      if (config.hasLink && w.horn && w.hubArm && w.link) {
+        const y = 37.8;
+        const s0 = new THREE.Vector3(w.s * PY, y, 0);
+        const t1 = pt(w.s, phi, ARM, 0, 0);
+        const t1y = new THREE.Vector3(t1.x, y, t1.z);
+        const s2 = new THREE.Vector3(w.s * PY, y + 1.2, config.pivotZ);
+        const t2 = pt(w.s, phi, ARM, 0, config.pivotZ);
+        const t2y = new THREE.Vector3(t2.x, y + 1.2, t2.z);
 
-      setCylinderBetween(w.horn, s0, t1y);
-      setCylinderBetween(w.hubArm, s2, t2y);
-      setCylinderBetween(w.link, t1y, t2y);
+        setCylinderBetween(w.horn, s0, t1y);
+        setCylinderBetween(w.hubArm, s2, t2y);
+        setCylinderBetween(w.link, t1y, t2y);
+      }
     }
   };
 
@@ -469,8 +543,9 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
 
     (Object.keys(explodeOffsets) as WingPartId[]).forEach((id) => {
       const grp = partGroups.get(id);
-      if (grp) {
-        grp.position.copy(explodeOffsets[id]).multiplyScalar(ease);
+      const off = explodeOffsets[id];
+      if (grp && off) {
+        grp.position.copy(off).multiplyScalar(ease);
       }
     });
 
@@ -478,7 +553,7 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     leaderGroup.visible = showLeaders;
     if (showLeaders) {
       leaderItems.forEach(({ spec, geo, line, sprite }) => {
-        const offset = explodeOffsets[spec.partId].clone().multiplyScalar(ease);
+        const offset = (explodeOffsets[spec.partId] || new THREE.Vector3()).clone().multiplyScalar(ease);
         const endPt = spec.anchor.clone().add(offset);
         const attr = geo.attributes.position as THREE.BufferAttribute;
         attr.setXYZ(0, spec.anchor.x, spec.anchor.y, spec.anchor.z);
@@ -496,12 +571,18 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
   };
 
   const setSeeThrough = (enabled: boolean) => {
-    [upperHullMat, lowerHullMat].forEach((m) => {
+    hullMats.forEach((m) => {
       m.transparent = enabled;
       m.opacity = enabled ? 0.24 : 1.0;
       m.depthWrite = !enabled;
       m.needsUpdate = true;
     });
+    if (boxMat) {
+      boxMat.transparent = true;
+      boxMat.opacity = enabled ? 0.14 : 0.35;
+      boxMat.depthWrite = false;
+      boxMat.needsUpdate = true;
+    }
   };
 
   const setWireframe = (enabled: boolean) => {
@@ -545,20 +626,11 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     if (grp) grp.visible = visible;
   };
 
-  const getPartWorldCenter = (partId: WingPartId) => {
-    const grp = partGroups.get(partId);
-    if (!grp) return null;
-    const box = new THREE.Box3().setFromObject(grp);
-    if (box.isEmpty()) return null;
-    const c = new THREE.Vector3();
-    box.getCenter(c);
-    return c;
-  };
-
   updateServoAngle(90);
   updateExplosion(0);
 
   return {
+    config,
     rootGroup,
     updateServoAngle,
     updateExplosion,
@@ -567,7 +639,6 @@ export function buildWingModel(onStlError?: (msg: string) => void): BuiltWingMod
     highlightPart,
     updateHighlightAnimation,
     setPartVisibility,
-    getPartWorldCenter,
     dispose: () => disposables.forEach((fn) => fn()),
     stlLoadedPromise,
   };

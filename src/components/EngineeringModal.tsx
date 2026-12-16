@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
-import { X, Wind, Package, Download, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { X, Wind, Package, Download, AlertTriangle, CheckCircle2, GitCompare } from 'lucide-react';
 import {
   AERO_LOAD_ESTIMATES,
   BOM_ROWS,
+  DESIGN_COMPARISON_ROWS,
   DOWNLOAD_ASSETS,
   PROJECT_SUMMARY,
   TUNNEL_SECTION_ESTIMATES,
 } from '../data/wingData';
+import { DesignId } from '../types';
 import { EngineeringModalTab } from './HudHeader';
 
 interface EngineeringModalProps {
+  designId: DesignId;
   isOpen: boolean;
   activeTab: EngineeringModalTab;
   onTabChange: (tab: EngineeringModalTab) => void;
@@ -17,6 +20,7 @@ interface EngineeringModalProps {
 }
 
 export const EngineeringModal: React.FC<EngineeringModalProps> = ({
+  designId,
   isOpen,
   activeTab,
   onTabChange,
@@ -34,7 +38,6 @@ export const EngineeringModal: React.FC<EngineeringModalProps> = ({
   const spanWidthRatio = validDims ? PROJECT_SUMMARY.spanOpenMm / widthNum : 0;
   const areaMm2 = validDims ? widthNum * heightNum : 1;
   const blockage0Pct = validDims ? (PROJECT_SUMMARY.frontalAreaMm2 / areaMm2) * 100 : 0;
-  // Projected wing area at 10 deg AoA (~353 cm2 * sin(10 deg)) + fuselage frontal area (~1306 mm2)
   const projectedArea10DegMm2 =
     PROJECT_SUMMARY.frontalAreaMm2 + PROJECT_SUMMARY.wingAreaOpenCm2 * 100 * Math.sin((10 * Math.PI) / 180);
   const blockage10Pct = validDims ? (projectedArea10DegMm2 / areaMm2) * 100 : 0;
@@ -49,7 +52,6 @@ export const EngineeringModal: React.FC<EngineeringModalProps> = ({
         <div className="absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-cyan-400 pointer-events-none rounded-bl-sm" />
         <div className="absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-cyan-400 pointer-events-none rounded-br-sm" />
 
-        {/* Header */}
         <div className="p-4 border-b border-cyan-500/20 bg-black/50 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-orbitron font-bold text-base md:text-lg text-slate-100 uppercase tracking-wider glow-cyan-text">
@@ -69,20 +71,34 @@ export const EngineeringModal: React.FC<EngineeringModalProps> = ({
           </button>
         </div>
 
-        {/* Tabs */}
         <div className="px-4 pt-3 border-b border-cyan-500/15 bg-black/30 flex items-center gap-2 overflow-x-auto font-orbitron text-xs">
           <button
             type="button"
-            onClick={() => onTabChange('wind-tunnel')}
+            onClick={() => onTabChange('comparison')}
             className={`px-3.5 py-2 rounded-t-lg border-b-2 flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
-              activeTab === 'wind-tunnel'
+              activeTab === 'comparison'
                 ? 'border-[#00E5FF] text-[#00E5FF] bg-cyan-950/30 font-bold'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Wind className="w-3.5 h-3.5" />
-            <span>Wind-Tunnel Estimates</span>
+            <GitCompare className="w-3.5 h-3.5" />
+            <span>Design Comparison</span>
           </button>
+
+          {designId === 'wind-tunnel' && (
+            <button
+              type="button"
+              onClick={() => onTabChange('wind-tunnel')}
+              className={`px-3.5 py-2 rounded-t-lg border-b-2 flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                activeTab === 'wind-tunnel'
+                  ? 'border-[#00E5FF] text-[#00E5FF] bg-cyan-950/30 font-bold'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Wind className="w-3.5 h-3.5" />
+              <span>Wind-Tunnel Estimates</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -111,9 +127,48 @@ export const EngineeringModal: React.FC<EngineeringModalProps> = ({
           </button>
         </div>
 
-        {/* Body */}
         <div className="p-4 md:p-5 overflow-y-auto custom-scrollbar space-y-5 flex-1 text-xs">
-          {activeTab === 'wind-tunnel' && (
+          {activeTab === 'comparison' && (
+            <div className="space-y-4">
+              <div className="p-3 rounded-lg bg-cyan-950/25 border border-cyan-500/30 text-slate-200 font-tech">
+                Comparison between the <strong>Wind-tunnel fuselage</strong> (current default) and the <strong>Original box fuselage</strong> (first prototype).
+                {designId === 'original' && (
+                  <span className="block text-amber-300 mt-1">
+                    Note: Wind-tunnel estimates apply to the wind-tunnel fuselage.
+                  </span>
+                )}
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-cyan-500/20">
+                <table className="w-full text-left font-tech text-xs">
+                  <thead className="bg-black/60 text-cyan-300 uppercase text-[10px]">
+                    <tr>
+                      <th className="p-3">Parameter</th>
+                      <th className="p-3 text-[#00E5FF]">Wind-tunnel design</th>
+                      <th className="p-3 text-amber-300">Original box design</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-cyan-500/10 bg-black/30">
+                    {DESIGN_COMPARISON_ROWS.map((r) => (
+                      <tr key={r.aspect}>
+                        <td className="p-3 font-bold text-slate-100 whitespace-nowrap">{r.aspect}</td>
+                        <td className="p-3 text-slate-200">{r.windTunnel}</td>
+                        <td className="p-3 text-slate-300">{r.original}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'wind-tunnel' && designId === 'original' && (
+            <div className="p-4 rounded-xl bg-amber-950/25 border border-amber-500/35 text-amber-200 font-tech">
+              Wind-tunnel estimates apply to the wind-tunnel fuselage. Switch to <strong>Wind-tunnel fuselage</strong> at the bottom of the screen to use the tunnel calculator.
+            </div>
+          )}
+
+          {activeTab === 'wind-tunnel' && designId === 'wind-tunnel' && (
             <>
               <div className="p-3 rounded-lg bg-amber-950/25 border border-amber-500/35 text-amber-200 font-tech flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
@@ -122,7 +177,6 @@ export const EngineeringModal: React.FC<EngineeringModalProps> = ({
                 </div>
               </div>
 
-              {/* Interactive Wind-Tunnel Calculator */}
               <div className="p-4 rounded-xl bg-black/55 border border-cyan-500/25 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-orbitron font-bold text-xs text-[#00E5FF] uppercase tracking-wider">
@@ -187,7 +241,6 @@ export const EngineeringModal: React.FC<EngineeringModalProps> = ({
                 )}
               </div>
 
-              {/* Aero Load Estimates Table */}
               <div className="space-y-2">
                 <h3 className="font-orbitron font-bold text-xs text-slate-200 uppercase tracking-wider">
                   Aerodynamic Load Estimates (DESIGN_NOTES.md)
@@ -216,7 +269,6 @@ export const EngineeringModal: React.FC<EngineeringModalProps> = ({
                 </div>
               </div>
 
-              {/* Reference Tunnel Section Table */}
               <div className="space-y-2">
                 <h3 className="font-orbitron font-bold text-xs text-slate-200 uppercase tracking-wider">
                   Reference Tunnel Sections (DESIGN_NOTES.md Estimates)

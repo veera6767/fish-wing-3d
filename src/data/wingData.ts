@@ -1,6 +1,9 @@
 import {
   AeroLoadEstimateRow,
   BomRow,
+  DesignComparisonRow,
+  DesignConfig,
+  DesignId,
   DownloadAsset,
   TunnelSectionEstimateRow,
   WingPartInfo,
@@ -8,7 +11,7 @@ import {
 
 export const PROJECT_SUMMARY = {
   title: 'FOIL FOLDING WING',
-  subtitle: 'Wind-Tunnel Test Model • Two SG90 Servos • 3D Engineering Inspector',
+  subtitle: 'Two SG90 Servos • 3D Engineering Inspector',
   statusNotice: 'Design stage only — nothing has been printed, built, or tested yet. All figures are estimates.',
   fuselageLengthMm: 280,
   fuselageWidthMm: 40,
@@ -27,7 +30,57 @@ export const PROJECT_SUMMARY = {
   bomTotalInr: 'about 1560-3260',
 };
 
-export const WING_PARTS: WingPartInfo[] = [
+const SHARED_CARBON_RODS = (wingPlaneY: number, pivotZ: number): WingPartInfo => ({
+  id: 'carbon-rods',
+  name: 'Spars & Ribs (×8)',
+  assembly: 'Wing Frame',
+  order: pivotZ === 0 ? 5 : 8,
+  category: 'wing',
+  material: 'Carbon-Fibre Rod (2 mm)',
+  dimensions: `150 mm radius (4 rods per wing; wing plane ${wingPlaneY} mm)`,
+  role: 'Structural fan skeleton supporting the foil wing panels across 0°–90° sweep.',
+  sourceFile: 'docs/DESIGN_NOTES.md, docs/BOM.csv, index.html',
+  bomRef: 'Carbon-fibre rod 2 mm × 1 m — qty 1, est. 150-250 INR',
+  preset: 'top',
+  specs: [
+    { label: 'Rod Diameter', value: '2 mm' },
+    { label: 'Wing Radius', value: '150 mm' },
+    { label: 'Fan Layout', value: 'Spar at φ, ribs at 1/3 & 2/3, end rib 90°' },
+    { label: 'Wing Plane Height', value: `${wingPlaneY} mm` },
+  ],
+  notes: [
+    'Sweep φ = 90° − servo angle (measured from sideways toward the tail).',
+    'Intermediate ribs divide the angle evenly between φ and the fixed 90° end rib.',
+  ],
+});
+
+const SHARED_FOIL_PANELS = (wingPlaneY: number, pivotZ: number): WingPartInfo => ({
+  id: 'foil-panels',
+  name: 'Foil Panels (×6)',
+  assembly: 'Wing Membrane',
+  order: pivotZ === 0 ? 6 : 9,
+  category: 'wing',
+  material: 'Aluminium Foil Tape or Heavy Foil',
+  dimensions: '3 panels per wing, 150 mm radius, open span ~314 mm',
+  role: 'Foldable aerodynamic surface that fans open for lift and creases flat along the body when closed.',
+  sourceFile: 'docs/DESIGN_NOTES.md, docs/BOM.csv, index.html',
+  bomRef: 'Aluminium foil tape or heavy foil — qty 1, est. 100-250 INR',
+  preset: 'fit',
+  specs: [
+    { label: 'Open Span', value: '~314 mm (2 × (7.2 + 150 × cos φ))' },
+    { label: 'Open Wing Area', value: '~353 cm² (estimate)' },
+    { label: 'Panel Count', value: '3 foil panels per wing (6 total)' },
+    { label: 'Wing Plane Height', value: `${wingPlaneY} mm` },
+  ],
+  notes: [
+    'Known limit: Foil work-hardens and cracks at creases after many folds.',
+    pivotZ === 0
+      ? 'On the original box fuselage, wing lift loads pass straight through the hubs into the SG90 servo bearings.'
+      : 'Estimated total lift (CL ~0.6, ~10° AoA): 0.8 N at 8 m/s, 1.3 N at 10 m/s, 2.9 N at 15 m/s.',
+  ],
+});
+
+export const WIND_TUNNEL_PARTS: WingPartInfo[] = [
   {
     id: 'fuselage-upper',
     name: 'Upper Fuselage Half',
@@ -49,7 +102,6 @@ export const WING_PARTS: WingPartInfo[] = [
     notes: [
       'Two printed halves split horizontally at z = 15 mm (print split face on the bed).',
       'Contains pockets for two parallel SG90 servos at x = 0, y = ±7.2 mm.',
-      'Servo shaft/horn clearance holes (ø9 mm) and M3 insert bores (ø4.2 mm) at x = 20 mm.',
     ],
   },
   {
@@ -111,14 +163,13 @@ export const WING_PARTS: WingPartInfo[] = [
     bomRef: 'PLA/PETG filament (about 100 g, est. 100-400 INR)',
     preset: 'top',
     specs: [
-      { label: 'Axial Station', value: 'x = 170 mm (P2 + 150 mm)' },
+      { label: 'Axial Station', value: 'x = 170 mm (20 + 150 mm)' },
       { label: 'Lateral Offset', value: 'y = ±7.2 mm' },
       { label: 'Boss Diameter', value: '6 mm' },
       { label: 'Rib Socket Bore', value: 'ø2.1 mm (for 2 mm rod)' },
     ],
     notes: [
       'Holds the trailing end rib stationary at 90° sweep along the fuselage deck.',
-      'Keeps the trailing edge anchored while the leading spar and intermediate ribs fan forward.',
     ],
   },
   {
@@ -129,7 +180,7 @@ export const WING_PARTS: WingPartInfo[] = [
     category: 'actuation',
     material: 'SG90 Micro Servo (not waterproof)',
     dimensions: '12.2 × 22.7 × 23 mm pockets; shafts at x = 0, y = ±7.2 mm',
-    role: 'Parallel actuators wired to Arduino Nano D9 (left, mirrored) and D10 (right), controlled via toggle switch on D2.',
+    role: 'Parallel actuators wired to Arduino Nano D9 (left, mirrored) and D10 (right), steering wings through the parallelogram link.',
     sourceFile: 'firmware/foil_wing_servo.ino, docs/DESIGN_NOTES.md',
     bomRef: 'SG90 micro servo (with horns and screws) — qty 2, est. 200-300 INR',
     preset: 'servo-bay',
@@ -141,8 +192,7 @@ export const WING_PARTS: WingPartInfo[] = [
     ],
     notes: [
       'Known limit: SG90 is not waterproof; this is a dry/air model, not the underwater version.',
-      'Fits of the SG90 pockets depend on servo brand — print a test fit first.',
-      'Servo directions may need swapping in firmware/foil_wing_servo.ino after first assembly.',
+      'Because wings pivot at x = 20 mm on separate bearings, servos only steer through the link.',
     ],
   },
   {
@@ -164,8 +214,8 @@ export const WING_PARTS: WingPartInfo[] = [
       { label: 'Transmission Ratio', value: '1:1 (servo angle = wing sweep)' },
     ],
     notes: [
-      'Lift loads the wing root as a bending moment; mounting directly on an SG90 shaft stresses its small plastic output bearing.',
-      'Separating the wing pivot to x = 20 mm lets the servos steer via pure in-plane link tension/compression.',
+      'Lift loads the wing root as a bending moment; mounting directly on an SG90 shaft goes into its small plastic output bearing.',
+      'Separating the wing pivot to x = 20 mm lets the servos steer through pure link motion.',
     ],
   },
   {
@@ -188,54 +238,175 @@ export const WING_PARTS: WingPartInfo[] = [
     ],
     notes: [
       'Each wing pivot uses an M3 bolt threaded into an M3 heat-set insert in the upper fuselage boss.',
-      '2× MR83ZZ ball bearings per hub support the rotating carbon-fibre leading spar.',
+      '2× MR83ZZ ball bearings per hub carry root bending moments instead of the SG90 shaft.',
+    ],
+  },
+  SHARED_CARBON_RODS(38.5, 20),
+  SHARED_FOIL_PANELS(38.5, 20),
+];
+
+export const ORIGINAL_BOX_PARTS: WingPartInfo[] = [
+  {
+    id: 'box-fuselage',
+    name: 'Box Fuselage',
+    assembly: 'Original Box Design',
+    order: 1,
+    category: 'fuselage',
+    material: 'Box Fuselage with Servo Deck',
+    dimensions: '200 × 32 × 24 mm (z = -30 to 170 mm, centered x=0, y=12, z=70)',
+    role: 'First-version rectangular fuselage with a servo deck for two parallel SG90 servos (no belly pad or tail sting).',
+    sourceFile: 'index.html (original prototype), docs/DESIGN_NOTES.md',
+    bomRef: 'Earlier design layout (pre-wind-tunnel hull)',
+    preset: 'side',
+    specs: [
+      { label: 'Dimensions', value: '200 × 32 × 24 mm' },
+      { label: 'Z Span', value: 'z = -30 to 170 mm' },
+      { label: 'Servo Deck', value: 'Two SG90s, shafts 14.4 mm apart' },
+      { label: 'Mount Hardware', value: 'None (no belly pad or tail sting)' },
+    ],
+    notes: [
+      'Original first-version fuselage: simple 200 × 32 × 24 mm box hull with a servo deck.',
+      'Replaced by the lofted 280 × 40 × 36 mm wind-tunnel fuselage with belly pad and tail sting socket.',
     ],
   },
   {
-    id: 'carbon-rods',
-    name: 'Carbon-Fibre Spars & Ribs (×8)',
-    assembly: 'Wing Frame',
-    order: 8,
+    id: 'servos',
+    name: '2 × SG90 Servo',
+    assembly: 'Direct-Drive Actuation',
+    order: 2,
+    category: 'actuation',
+    material: 'SG90 Micro Servo (not waterproof)',
+    dimensions: '12.2 × 23 × 23 mm each, centered at x = ±7.2, y = 19, z = 5.5 mm',
+    role: 'Drives the wings directly on the servo output shafts (z = 0, shafts 14.4 mm apart).',
+    sourceFile: 'index.html (original prototype), docs/DESIGN_NOTES.md',
+    bomRef: 'SG90 micro servo (with horns and screws) — qty 2, est. 200-300 INR',
+    preset: 'servo-bay',
+    specs: [
+      { label: 'Body Size', value: '12.2 × 23 × 23 mm' },
+      { label: 'Shaft Center', value: 'x = ±7.2 mm, z = 0 (14.4 mm apart)' },
+      { label: 'Drive Type', value: 'Direct drive (no link)' },
+      { label: 'Bearing Load', value: 'Lift loads enter SG90 output bearings' },
+    ],
+    notes: [
+      'In this original design, the wings are mounted straight on the servo shafts, so lift loads go into the SG90 output bearings.',
+      'This is why the wind-tunnel design moved the wings onto their own bearings at z = 20 mm with a parallelogram drive link.',
+    ],
+  },
+  {
+    id: 'wing-hubs',
+    name: '2 × Wing Hub (on shaft)',
+    assembly: 'Direct-Drive Pivot',
+    order: 3,
+    category: 'actuation',
+    material: 'Wing Hub on SG90 Shaft (no separate bearings)',
+    dimensions: 'Radius 6.5 mm × height 3 mm at x = ±7.2, y = 35.5, z = 0 mm',
+    role: 'Mounts the wing root directly onto the SG90 output shaft with no intermediate drive link or separate bearings.',
+    sourceFile: 'index.html (original prototype), docs/DESIGN_NOTES.md',
+    bomRef: 'Mounted straight on SG90 shaft (no MR83ZZ bearings)',
+    preset: 'wing-hub',
+    specs: [
+      { label: 'Pivot Location', value: 'z = 0, x = ±7.2 mm (servo shaft)' },
+      { label: 'Hub Size', value: 'Radius 6.5 mm, height 3 mm' },
+      { label: 'Separate Bearings', value: 'None (uses SG90 output bearing)' },
+      { label: 'Wing Plane Height', value: '37 mm' },
+    ],
+    notes: [
+      'Direct drive: wings pivot on the servo shafts themselves (z = 0), with no horn arm, hub arm, or drive link.',
+      'Main difference vs wind-tunnel design: lift bending moment goes into the SG90 plastic output bearing instead of dedicated MR83ZZ bearings.',
+    ],
+  },
+  {
+    id: 'rear-posts',
+    name: '2 × Wing End Post',
+    assembly: 'Wing Structure',
+    order: 4,
     category: 'wing',
-    material: 'Carbon-Fibre Rod (2 mm)',
-    dimensions: '150 mm radius (4 rods per wing: spar at φ, rib 1, rib 2, fixed end rib at 90°)',
-    role: 'Structural fan skeleton supporting the foil wing panels across 0°–90° sweep.',
-    sourceFile: 'docs/DESIGN_NOTES.md, docs/BOM.csv, index.html',
-    bomRef: 'Carbon-fibre rod 2 mm × 1 m — qty 1, est. 150-250 INR',
+    material: 'Deck End Post',
+    dimensions: 'Radius 2 mm × height 13 mm at x = ±7.2, y = 30.5, z = 150 mm',
+    role: 'Anchors the fixed 90° trailing end rib along the box fuselage deck at z = 150 mm.',
+    sourceFile: 'index.html (original prototype)',
+    bomRef: 'Box fuselage deck post',
     preset: 'top',
     specs: [
-      { label: 'Rod Diameter', value: '2 mm' },
-      { label: 'Wing Radius', value: '150 mm' },
-      { label: 'Fan Layout (Open)', value: 'Spar 0°, rib 1 30°, rib 2 60°, end rib 90°' },
-      { label: 'Root Bending (Est.)', value: '0.026–0.092 N·m per wing (8–15 m/s)' },
+      { label: 'Axial Station', value: 'z = 150 mm (0 + 150 mm)' },
+      { label: 'Lateral Offset', value: 'x = ±7.2 mm' },
+      { label: 'Cylinder Size', value: 'Radius 2 mm, height 13 mm' },
+      { label: 'Center Height', value: 'y = 30.5 mm' },
     ],
     notes: [
-      'Sweep φ = 90° − servo angle (measured from sideways toward the tail).',
-      'Intermediate ribs divide the angle evenly between φ and the fixed 90° end rib.',
+      'Sits at z = 150 mm (compared to z = 170 mm on the wind-tunnel fuselage where the wing pivot is at z = 20 mm).',
     ],
   },
+  SHARED_CARBON_RODS(37, 0),
+  SHARED_FOIL_PANELS(37, 0),
+];
+
+export const DESIGN_CONFIGS: Record<DesignId, DesignConfig> = {
+  'wind-tunnel': {
+    id: 'wind-tunnel',
+    label: 'Wind-tunnel fuselage',
+    fuselageTitle: 'Wind-Tunnel Aerodynamic Fuselage',
+    fuselageDimsLabel: '280 × 40 × 36 mm',
+    pivotZ: 20,
+    wingPlaneY: 38.5,
+    endPostZ: 170,
+    hasLink: true,
+    fuselageType: 'stl',
+    centerZ: 80,
+    servoY: 22.15,
+    hubY: 37.5,
+    hubHeight: 2.4,
+    postY: 37.5,
+    postRadius: 3.1,
+    postHeight: 7.5,
+    parts: WIND_TUNNEL_PARTS,
+  },
+  original: {
+    id: 'original',
+    label: 'Original box fuselage',
+    fuselageTitle: 'Original Box Fuselage (Direct Drive)',
+    fuselageDimsLabel: '200 × 32 × 24 mm',
+    pivotZ: 0,
+    wingPlaneY: 37,
+    endPostZ: 150,
+    hasLink: false,
+    fuselageType: 'box',
+    centerZ: 70,
+    servoY: 19,
+    hubY: 35.5,
+    hubHeight: 3,
+    postY: 30.5,
+    postRadius: 2,
+    postHeight: 13,
+    parts: ORIGINAL_BOX_PARTS,
+  },
+};
+
+export const DESIGN_COMPARISON_ROWS: DesignComparisonRow[] = [
   {
-    id: 'foil-panels',
-    name: 'Aluminium Foil Panels (×6)',
-    assembly: 'Wing Membrane',
-    order: 9,
-    category: 'wing',
-    material: 'Aluminium Foil Tape or Heavy Foil',
-    dimensions: '3 panels per wing, 150 mm radius, open span ~314 mm, open area ~353 cm²',
-    role: 'Foldable aerodynamic surface that fans open for lift and creases flat along the body when closed.',
-    sourceFile: 'docs/DESIGN_NOTES.md, docs/BOM.csv, index.html',
-    bomRef: 'Aluminium foil tape or heavy foil — qty 1, est. 100-250 INR',
-    preset: 'fit',
-    specs: [
-      { label: 'Open Span', value: '~314 mm (2 × (7.2 + 150 × cos φ))' },
-      { label: 'Open Wing Area', value: '~353 cm² (estimate)' },
-      { label: 'Panel Count', value: '3 foil panels per wing (6 total)' },
-      { label: 'Reynolds Number', value: '~60,000–150,000 (150 mm chord)' },
-    ],
-    notes: [
-      'Known limit: Foil work-hardens and cracks at creases after many folds.',
-      'Estimated total lift (CL ~0.6, ~10° AoA): 0.8 N at 8 m/s, 1.3 N at 10 m/s, 2.9 N at 15 m/s.',
-    ],
+    aspect: 'Fuselage',
+    windTunnel: '280 × 40 × 36 mm lofted superellipse (2 printed halves, belly pad + ø8 × 45 mm tail sting socket)',
+    original: '200 × 32 × 24 mm semi-transparent box fuselage with servo deck (no belly pad or tail sting)',
+  },
+  {
+    aspect: 'Wing pivot',
+    windTunnel: 'z = 20 mm, y = ±7.2 mm (separate M3 bolt + 2× MR83ZZ bearings per pivot)',
+    original: 'z = 0 mm, y = ±7.2 mm (mounted straight on the SG90 servo shafts)',
+  },
+  {
+    aspect: 'Drive',
+    windTunnel: 'Parallelogram linkage: 10 mm horn arm, 10 mm hub arm, 20 mm link (1.2 mm piano wire)',
+    original: 'Direct drive on servo shafts (no drive link, horn arm, or hub arm)',
+  },
+  {
+    aspect: 'Wing plane height',
+    windTunnel: 'about 38.5 mm above fuselage floor (end posts at z = 170 mm)',
+    original: '37 mm above fuselage floor (end posts at z = 150 mm)',
+  },
+  {
+    aspect: 'What carries the lift load',
+    windTunnel: 'Dedicated M3 bolt + 2× MR83ZZ bearings per wing; servos only steer through the link',
+    original: 'SG90 plastic output bearings directly carry the wing-root lift bending moment',
   },
 ];
 

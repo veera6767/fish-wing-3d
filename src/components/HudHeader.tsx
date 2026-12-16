@@ -1,10 +1,12 @@
 import React from 'react';
-import { Wind, Package, Download, Feather } from 'lucide-react';
-import { PROJECT_SUMMARY } from '../data/wingData';
+import { Wind, Package, Download, Feather, GitCompare } from 'lucide-react';
+import { DESIGN_CONFIGS, PROJECT_SUMMARY } from '../data/wingData';
+import { DesignId } from '../types';
 
-export type EngineeringModalTab = 'wind-tunnel' | 'bom' | 'downloads';
+export type EngineeringModalTab = 'wind-tunnel' | 'comparison' | 'bom' | 'downloads';
 
 interface HudHeaderProps {
+  designId: DesignId;
   servoAngle: number;
   isExploded: boolean;
   selectedPartName?: string | null;
@@ -12,11 +14,13 @@ interface HudHeaderProps {
 }
 
 export const HudHeader: React.FC<HudHeaderProps> = ({
+  designId,
   servoAngle,
   isExploded,
   selectedPartName,
   onOpenModal,
 }) => {
+  const cfg = DESIGN_CONFIGS[designId];
   const sweepDeg = Math.round(90 - servoAngle);
   const phiRad = ((90 - servoAngle) * Math.PI) / 180;
   const spanMm = Math.round(2 * (PROJECT_SUMMARY.servoOffsetYMm + PROJECT_SUMMARY.wingRadiusMm * Math.cos(phiRad)));
@@ -42,7 +46,7 @@ export const HudHeader: React.FC<HudHeaderProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-400 font-sans tracking-wide">
-            {PROJECT_SUMMARY.subtitle}
+            {cfg.fuselageTitle} • {PROJECT_SUMMARY.subtitle}
           </p>
         </div>
       </div>
@@ -62,7 +66,7 @@ export const HudHeader: React.FC<HudHeaderProps> = ({
         </div>
         <div className="px-2.5 py-1 rounded-lg bg-black/50 border border-cyan-500/15 hidden sm:flex flex-col shrink-0">
           <span className="text-[10px] text-slate-400 uppercase">Fuselage</span>
-          <span className="font-bold text-slate-100">280 × 40 × 36 mm</span>
+          <span className="font-bold text-slate-100">{cfg.fuselageDimsLabel}</span>
         </div>
         <div className="px-2.5 py-1 rounded-lg bg-black/50 border border-cyan-500/15 flex flex-col shrink-0">
           <span className="text-[10px] text-slate-400 uppercase">View</span>
@@ -71,13 +75,24 @@ export const HudHeader: React.FC<HudHeaderProps> = ({
           </span>
         </div>
 
+        {designId === 'wind-tunnel' && (
+          <button
+            type="button"
+            onClick={() => onOpenModal('wind-tunnel')}
+            className="px-2.5 py-1.5 rounded-lg bg-cyan-950/40 hover:bg-cyan-900/50 border border-cyan-400/45 text-cyan-200 hover:text-white flex items-center gap-1.5 shrink-0 transition-all cursor-pointer font-orbitron text-[11px] font-bold"
+          >
+            <Wind className="w-3.5 h-3.5 text-[#00E5FF]" />
+            <span>TUNNEL</span>
+          </button>
+        )}
+
         <button
           type="button"
-          onClick={() => onOpenModal('wind-tunnel')}
-          className="px-2.5 py-1.5 rounded-lg bg-cyan-950/40 hover:bg-cyan-900/50 border border-cyan-400/45 text-cyan-200 hover:text-white flex items-center gap-1.5 shrink-0 transition-all cursor-pointer font-orbitron text-[11px] font-bold"
+          onClick={() => onOpenModal('comparison')}
+          className="px-2.5 py-1.5 rounded-lg bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 text-slate-200 hover:text-white flex items-center gap-1.5 shrink-0 transition-all cursor-pointer font-orbitron text-[11px] font-bold"
         >
-          <Wind className="w-3.5 h-3.5 text-[#00E5FF]" />
-          <span>TUNNEL</span>
+          <GitCompare className="w-3.5 h-3.5 text-cyan-300" />
+          <span>COMPARE</span>
         </button>
 
         <button

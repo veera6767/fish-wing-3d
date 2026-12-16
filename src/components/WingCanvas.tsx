@@ -2,11 +2,12 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildWingModel, BuiltWingModel } from '../three/wingModel';
-import { WING_PARTS } from '../data/wingData';
-import { CameraPreset, WingPartId } from '../types';
+import { DESIGN_CONFIGS } from '../data/wingData';
+import { CameraPreset, DesignId, WingPartId } from '../types';
 import { GestureCameraInput } from '../types/gesture';
 
 interface WingCanvasProps {
+  designId: DesignId;
   servoAngle: number;
   selectedPartId: WingPartId | null;
   onSelectPart: (partId: WingPartId | null) => void;
@@ -14,7 +15,7 @@ interface WingCanvasProps {
   seeThrough: boolean;
   wireframe: boolean;
   autoRotate: boolean;
-  partVisibility: Record<WingPartId, boolean>;
+  partVisibility: Partial<Record<WingPartId, boolean>>;
   cameraPresetTrigger: { preset: CameraPreset; id: number } | null;
   resetCameraTrigger: number;
   zoomTrigger: { type: 'in' | 'out'; id: number } | null;
@@ -33,6 +34,7 @@ interface HoverHudState {
 }
 
 export const WingCanvas: React.FC<WingCanvasProps> = ({
+  designId,
   servoAngle,
   selectedPartId,
   onSelectPart,
@@ -50,6 +52,7 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
   onStlError,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
   const modelRef = useRef<BuiltWingModel | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -58,9 +61,15 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
 
   const currentExplodeRef = useRef(explodeProgress);
   const targetExplodeRef = useRef(explodeProgress);
+  const servoAngleRef = useRef(servoAngle);
+  const seeThroughRef = useRef(seeThrough);
+  const wireframeRef = useRef(wireframe);
+  const partVisibilityRef = useRef(partVisibility);
+  const designIdRef = useRef<DesignId>(designId);
   const onSelectPartRef = useRef(onSelectPart);
   const hoveredIdRef = useRef<WingPartId | null>(null);
   const selectedIdRef = useRef<WingPartId | null>(selectedPartId);
+  const isFirstMountRef = useRef(true);
 
   const cameraTargetPos = useRef<THREE.Vector3 | null>(null);
   const cameraTargetLookAt = useRef<THREE.Vector3 | null>(null);
@@ -72,6 +81,33 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
   }, [explodeProgress]);
 
   useEffect(() => {
+    servoAngleRef.current = servoAngle;
+    modelRef.current?.updateServoAngle(servoAngle);
+  }, [servoAngle]);
+
+  useEffect(() => {
+    seeThroughRef.current = seeThrough;
+    modelRef.current?.setSeeThrough(seeThrough);
+  }, [seeThrough]);
+
+  useEffect(() => {
+    wireframeRef.current = wireframe;
+    modelRef.current?.setWireframe(wireframe);
+  }, [wireframe]);
+
+  useEffect(() => {
+    partVisibilityRef.current = partVisibility;
+    if (!modelRef.current) return;
+    (Object.entries(partVisibility) as [WingPartId, boolean][]).forEach(([id, visible]) => {
+      modelRef.current?.setPartVisibility(id, visible !== false);
+    });
+  }, [partVisibility]);
+
+  useEffect(() => {
+    designIdRef.current = designId;
+  }, [designId]);
+
+  useEffect(() => {
     onSelectPartRef.current = onSelectPart;
   }, [onSelectPart]);
 
@@ -81,29 +117,10 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
   }, [selectedPartId]);
 
   useEffect(() => {
-    modelRef.current?.updateServoAngle(servoAngle);
-  }, [servoAngle]);
-
-  useEffect(() => {
-    modelRef.current?.setSeeThrough(seeThrough);
-  }, [seeThrough]);
-
-  useEffect(() => {
-    modelRef.current?.setWireframe(wireframe);
-  }, [wireframe]);
-
-  useEffect(() => {
     if (controlsRef.current) {
       controlsRef.current.autoRotate = autoRotate;
     }
   }, [autoRotate]);
-
-  useEffect(() => {
-    if (!modelRef.current) return;
-    (Object.entries(partVisibility) as [WingPartId, boolean][]).forEach(([id, visible]) => {
-      modelRef.current?.setPartVisibility(id, visible);
-    });
-  }, [partVisibility]);
 
   const computeFitTransform = useCallback(() => {
     if (!modelRef.current || !cameraRef.current || !controlsRef.current) return null;
@@ -135,51 +152,109 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (!cameraPresetTrigger || !cameraRef.current || !controlsRef.current) return;
-    const { preset } = cameraPresetTrigger;
-    const pos = new THREE.Vector3(270, 200, -230);
-    const lookAt = new THREE.Vector3(0, 22, 80);
+  const applyPreset = useCallback(
+    (preset: CameraPreset) => {
+      if (!cameraRef.current || !controlsRef.current) return;
+      const cfg = DESIGN_CONFIGS[designIdRef.current];
+      const pos = new THREE.Vector3(270, 200, -230);
+      const lookAt = new THREE.Vector3(0, 22, cfg.centerZ);
 
-    switch (preset) {
-      case 'fit': {
-        const fit = computeFitTransform();
-        if (fit) {
-          pos.copy(fit.pos);
-          lookAt.copy(fit.lookAt);
+      switch (preset) {
+        case 'fit': {
+          const fit = computeFitTransform();
+          if (fit) {
+            pos.copy(fit.pos);
+            lookAt.copy(fit.lookAt);
+          }
+          break;
         }
-        break;
+        case 'top':
+          pos.set(0, 440, cfg.centerZ + 0.1);
+          lookAt.set(0, 20, cfg.centerZ);
+          break;
+        case 'side':
+          pos.set(390, 45, cfg.centerZ);
+          lookAt.set(0, 22, cfg.centerZ);
+          break;
+        case 'front':
+          pos.set(0, 65, -280);
+          lookAt.set(0, 24, cfg.centerZ);
+          break;
+        case 'servo-bay':
+          pos.set(70, 85, -55);
+          lookAt.set(0, cfg.servoY + 2, 4);
+          break;
+        case 'wing-hub':
+          if (cfg.hasLink) {
+            pos.set(95, 105, -25);
+            lookAt.set(7.2, 38, 16);
+          } else {
+            pos.set(80, 95, -45);
+            lookAt.set(7.2, cfg.hubY, cfg.pivotZ);
+          }
+          break;
       }
-      case 'top':
-        pos.set(0, 440, 80.1);
-        lookAt.set(0, 20, 80);
-        break;
-      case 'side':
-        pos.set(390, 45, 80);
-        lookAt.set(0, 22, 80);
-        break;
-      case 'front':
-        pos.set(0, 65, -280);
-        lookAt.set(0, 24, 80);
-        break;
-      case 'servo-bay':
-        pos.set(70, 85, -55);
-        lookAt.set(0, 24, 5);
-        break;
-      case 'wing-hub':
-        pos.set(95, 105, -25);
-        lookAt.set(7.2, 38, 16);
-        break;
+
+      cameraTargetPos.current = pos;
+      cameraTargetLookAt.current = lookAt;
+    },
+    [computeFitTransform]
+  );
+
+  // Swap 3D model cleanly on design change (dispose old geometry & materials, keep servo & explode, run Fit)
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      return;
     }
 
-    cameraTargetPos.current = pos;
-    cameraTargetLookAt.current = lookAt;
-  }, [cameraPresetTrigger, computeFitTransform]);
+    let cancelled = false;
+    const prev = modelRef.current;
+    if (prev) {
+      scene.remove(prev.rootGroup);
+      prev.dispose();
+    }
+
+    const cfg = DESIGN_CONFIGS[designId];
+    const nextModel = buildWingModel(cfg, onStlError);
+    nextModel.updateServoAngle(servoAngleRef.current);
+    nextModel.updateExplosion(currentExplodeRef.current);
+    nextModel.setSeeThrough(seeThroughRef.current);
+    nextModel.setWireframe(wireframeRef.current);
+    (Object.entries(partVisibilityRef.current) as [WingPartId, boolean][]).forEach(([id, visible]) => {
+      nextModel.setPartVisibility(id, visible !== false);
+    });
+    nextModel.highlightPart(selectedIdRef.current, null);
+    hoveredIdRef.current = null;
+    setHoverHud(null);
+
+    scene.add(nextModel.rootGroup);
+    modelRef.current = nextModel;
+
+    nextModel.stlLoadedPromise.then(() => {
+      if (!cancelled) {
+        applyPreset('fit');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [designId, applyPreset, onStlError]);
+
+  useEffect(() => {
+    if (!cameraPresetTrigger) return;
+    applyPreset(cameraPresetTrigger.preset);
+  }, [cameraPresetTrigger, applyPreset]);
 
   useEffect(() => {
     if (!resetCameraTrigger) return;
+    const cfg = DESIGN_CONFIGS[designIdRef.current];
     cameraTargetPos.current = new THREE.Vector3(270, 200, -230);
-    cameraTargetLookAt.current = new THREE.Vector3(0, 22, 80);
+    cameraTargetLookAt.current = new THREE.Vector3(0, 22, cfg.centerZ);
   }, [resetCameraTrigger]);
 
   useEffect(() => {
@@ -194,7 +269,6 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     cameraTargetLookAt.current = controls.target.clone();
   }, [zoomTrigger]);
 
-  // Auto-dolly on explode & restore on collapse
   useEffect(() => {
     if (!autoFitOnExplodeTrigger || !cameraRef.current || !controlsRef.current) return;
     const camera = cameraRef.current;
@@ -202,11 +276,12 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     preExplodeCamPos.current = camera.position.clone();
     preExplodeCamLookAt.current = controls.target.clone();
 
+    const cfg = DESIGN_CONFIGS[designIdRef.current];
     const curDist = camera.position.distanceTo(controls.target);
     const minExplodeDist = 520;
     if (curDist < minExplodeDist) {
       const dir = new THREE.Vector3().subVectors(camera.position, controls.target).normalize();
-      const targetLookAt = new THREE.Vector3(0, 65, 80);
+      const targetLookAt = new THREE.Vector3(0, 65, cfg.centerZ);
       cameraTargetPos.current = targetLookAt.clone().addScaledVector(dir, minExplodeDist);
       cameraTargetLookAt.current = targetLookAt;
     }
@@ -225,10 +300,12 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x050608);
     scene.fog = new THREE.FogExp2(0x050608, 0.00055);
+    sceneRef.current = scene;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
+    const initialCfg = DESIGN_CONFIGS[designIdRef.current];
     const camera = new THREE.PerspectiveCamera(45, width / height, 1, 5000);
     camera.position.set(270, 200, -230);
     cameraRef.current = camera;
@@ -242,7 +319,6 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     renderer.toneMappingExposure = 1.15;
     container.appendChild(renderer.domElement);
 
-    // Lighting
     scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95));
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.3);
     keyLight.position.set(240, 420, -180);
@@ -254,7 +330,6 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     rimLight.position.set(-240, 140, 280);
     scene.add(rimLight);
 
-    // Holographic floor grid
     const grid = new THREE.GridHelper(900, 36, 0x0ea5e9, 0x172536);
     grid.position.y = -8;
     const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
@@ -264,40 +339,42 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     });
     scene.add(grid);
 
-    // Model
-    const wingModel = buildWingModel(onStlError);
+    const wingModel = buildWingModel(initialCfg, onStlError);
+    wingModel.updateServoAngle(servoAngleRef.current);
+    wingModel.updateExplosion(currentExplodeRef.current);
+    wingModel.setSeeThrough(seeThroughRef.current);
+    wingModel.setWireframe(wireframeRef.current);
     scene.add(wingModel.rootGroup);
     modelRef.current = wingModel;
-    wingModel.updateServoAngle(servoAngle);
 
-    // OrbitControls
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.minDistance = 40;
     controls.maxDistance = 1800;
-    controls.target.set(0, 22, 80);
+    controls.target.set(0, 22, initialCfg.centerZ);
     controls.autoRotate = autoRotate;
     controls.autoRotateSpeed = 1.1;
     controls.maxPolarAngle = Math.PI / 2 + 0.25;
     controlsRef.current = controls;
 
-    // Raycasting for hover HUD & click selection
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
     let isDragging = false;
     let downPos = { x: 0, y: 0 };
 
     const findVisiblePartHit = (clientX: number, clientY: number) => {
+      const currentModel = modelRef.current;
+      if (!currentModel) return undefined;
       const rect = renderer.domElement.getBoundingClientRect();
       mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(mouse, camera);
-      const hits = raycaster.intersectObjects(wingModel.rootGroup.children, true);
+      const hits = raycaster.intersectObjects(currentModel.rootGroup.children, true);
       return hits.find((h) => {
         if (!h.object.userData?.partId) return false;
         let cur: THREE.Object3D | null = h.object;
-        while (cur && cur !== wingModel.rootGroup) {
+        while (cur && cur !== currentModel.rootGroup) {
           if (!cur.visible) return false;
           cur = cur.parent;
         }
@@ -328,9 +405,9 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
         container.style.cursor = 'pointer';
         if (hoveredIdRef.current !== hitId) {
           hoveredIdRef.current = hitId;
-          wingModel.highlightPart(selectedIdRef.current, hitId);
+          modelRef.current?.highlightPart(selectedIdRef.current, hitId);
         }
-        const info = WING_PARTS.find((p) => p.id === hitId);
+        const info = DESIGN_CONFIGS[designIdRef.current].parts.find((p) => p.id === hitId);
         if (info) {
           setHoverHud({
             partId: hitId,
@@ -344,7 +421,7 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
         container.style.cursor = 'grab';
         if (hoveredIdRef.current !== null) {
           hoveredIdRef.current = null;
-          wingModel.highlightPart(selectedIdRef.current, null);
+          modelRef.current?.highlightPart(selectedIdRef.current, null);
         }
         setHoverHud(null);
       }
@@ -353,7 +430,7 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     const onPointerLeave = () => {
       if (hoveredIdRef.current !== null) {
         hoveredIdRef.current = null;
-        wingModel.highlightPart(selectedIdRef.current, null);
+        modelRef.current?.highlightPart(selectedIdRef.current, null);
       }
       setHoverHud(null);
     };
@@ -389,15 +466,16 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       const elapsedSec = performance.now() * 0.001;
+      const currentModel = modelRef.current;
 
       const target = targetExplodeRef.current;
       const current = currentExplodeRef.current;
       if (Math.abs(target - current) > 0.0005) {
         currentExplodeRef.current += (target - current) * 0.14;
-        wingModel.updateExplosion(currentExplodeRef.current);
+        currentModel?.updateExplosion(currentExplodeRef.current);
       } else if (current !== target) {
         currentExplodeRef.current = target;
-        wingModel.updateExplosion(target);
+        currentModel?.updateExplosion(target);
       }
 
       if (cameraTargetPos.current && cameraTargetLookAt.current) {
@@ -433,7 +511,7 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
         }
       }
 
-      wingModel.updateHighlightAnimation(elapsedSec);
+      currentModel?.updateHighlightAnimation(elapsedSec);
       controls.update();
       renderer.render(scene, camera);
     };
@@ -449,7 +527,9 @@ export const WingCanvas: React.FC<WingCanvasProps> = ({
       controls.dispose();
       grid.geometry.dispose();
       gridMats.forEach((m) => m.dispose());
-      wingModel.dispose();
+      modelRef.current?.dispose();
+      modelRef.current = null;
+      sceneRef.current = null;
       renderer.dispose();
       if (container.contains(dom)) container.removeChild(dom);
     };

@@ -6,9 +6,9 @@ import { PartInfoPanel } from './components/PartInfoPanel';
 import { ControlBar } from './components/ControlBar';
 import { EngineeringModal } from './components/EngineeringModal';
 import { GestureManager } from './components/GestureControl/GestureManager';
-import { CameraPreset, WingPartId } from './types';
+import { CameraPreset, DesignId, WingPartId } from './types';
 import { GestureCameraInput } from './types/gesture';
-import { WING_PARTS } from './data/wingData';
+import { DESIGN_CONFIGS } from './data/wingData';
 import {
   MousePointer,
   ChevronLeft,
@@ -19,19 +19,13 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 
-const INITIAL_VISIBILITY: Record<WingPartId, boolean> = {
-  'fuselage-upper': true,
-  'fuselage-lower': true,
-  'belly-pad': true,
-  'rear-posts': true,
-  'servos': true,
-  'drive-linkage': true,
-  'wing-hubs': true,
-  'carbon-rods': true,
-  'foil-panels': true,
-};
+function getInitialDesignFromUrl(): DesignId {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('design') === 'original' ? 'original' : 'wind-tunnel';
+}
 
 export default function App() {
+  const [designId, setDesignId] = useState<DesignId>(getInitialDesignFromUrl);
   const [servoAngle, setServoAngle] = useState<number>(90);
   const [wingTargetAngle, setWingTargetAngle] = useState<number | null>(null);
   const [isAutoCycling, setIsAutoCycling] = useState<boolean>(false);
@@ -42,7 +36,7 @@ export default function App() {
   const [seeThrough, setSeeThrough] = useState<boolean>(false);
   const [wireframe, setWireframe] = useState<boolean>(false);
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
-  const [partVisibility, setPartVisibility] = useState<Record<WingPartId, boolean>>(INITIAL_VISIBILITY);
+  const [partVisibility, setPartVisibility] = useState<Partial<Record<WingPartId, boolean>>>({});
 
   const [cameraPresetTrigger, setCameraPresetTrigger] = useState<{ preset: CameraPreset; id: number } | null>(null);
   const [resetCameraTrigger, setResetCameraTrigger] = useState<number>(0);
@@ -51,7 +45,7 @@ export default function App() {
   const [collapseRestoreTrigger, setCollapseRestoreTrigger] = useState<number>(0);
 
   const [modalOpen, setModalOpen] = useState<boolean>(false);
-  const [modalTab, setModalTab] = useState<EngineeringModalTab>('wind-tunnel');
+  const [modalTab, setModalTab] = useState<EngineeringModalTab>('comparison');
 
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showLeftInFullscreen, setShowLeftInFullscreen] = useState<boolean>(false);
@@ -69,7 +63,29 @@ export default function App() {
     servoAngleRef.current = servoAngle;
   }, [servoAngle]);
 
-  const selectedPart = WING_PARTS.find((p) => p.id === selectedPartId) || null;
+  const activeConfig = DESIGN_CONFIGS[designId];
+  const selectedPart = activeConfig.parts.find((p) => p.id === selectedPartId) || null;
+
+  // Sync URL ?design=original without reloading page
+  const handleSelectDesign = useCallback((nextDesign: DesignId) => {
+    setDesignId(nextDesign);
+    setStlError(null);
+    setSelectedPartId((prev) => {
+      if (!prev) return null;
+      return DESIGN_CONFIGS[nextDesign].parts.some((p) => p.id === prev) ? prev : null;
+    });
+    if (nextDesign === 'original') {
+      setModalTab((t) => (t === 'wind-tunnel' ? 'comparison' : t));
+    }
+
+    const url = new URL(window.location.href);
+    if (nextDesign === 'original') {
+      url.searchParams.set('design', 'original');
+    } else {
+      url.searchParams.delete('design');
+    }
+    window.history.replaceState(null, '', url.toString());
+  }, []);
 
   // Smooth wing animation for Auto-cycle and Open / Close targets
   useEffect(() => {
@@ -253,6 +269,8 @@ export default function App() {
       if (e.code === 'Space') {
         e.preventDefault();
         handleToggleExplode();
+      } else if (e.key === 'd' || e.key === 'D') {
+        handleSelectDesign(designId === 'wind-tunnel' ? 'original' : 'wind-tunnel');
       } else if (e.key === '0') {
         handleSelectPreset('fit');
       } else if (e.key === '1') {
@@ -295,6 +313,8 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    designId,
+    handleSelectDesign,
     handleToggleExplode,
     handleSelectPreset,
     handleZoomIn,
@@ -307,8 +327,8 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#050608] text-slate-100 font-sans select-none">
-      {/* 3D Canvas */}
       <WingCanvas
+        designId={designId}
         servoAngle={servoAngle}
         selectedPartId={selectedPartId}
         onSelectPart={handleSelectPart}
@@ -326,10 +346,8 @@ export default function App() {
         onStlError={(msg) => setStlError(msg)}
       />
 
-      {/* Atmospheric Vignette */}
       <div className="pointer-events-none absolute inset-0 bg-radial-[circle_at_center,transparent_50%,rgba(2,4,7,0.8)_100%]" />
 
-      {/* STL error alert if loading fails */}
       {stlError && (
         <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-red-950/95 border border-red-500/60 text-xs font-tech text-red-200 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-red-400" />
@@ -337,7 +355,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Fullscreen Slide-out Edge Tabs */}
       {isFullscreen && (
         <>
           <div className="fixed left-0 top-1/2 -translate-y-1/2 z-30 pointer-events-auto">
@@ -364,6 +381,7 @@ export default function App() {
                   <X className="w-4 h-4" />
                 </button>
                 <PartsList
+                  designId={designId}
                   selectedPartId={selectedPartId}
                   onSelectPart={handleSelectPart}
                   onFocusPreset={handleSelectPreset}
@@ -398,6 +416,7 @@ export default function App() {
                   <X className="w-4 h-4" />
                 </button>
                 <PartInfoPanel
+                  designId={designId}
                   selectedPartId={selectedPartId}
                   onClose={() => setSelectedPartId(null)}
                   onFocusCameraPreset={handleSelectPreset}
@@ -409,9 +428,9 @@ export default function App() {
         </>
       )}
 
-      {/* Floating HUD */}
       <div className={`pointer-events-none absolute inset-0 flex flex-col justify-between ${isFullscreen ? 'p-2 md:p-3' : 'p-2.5 md:p-4'}`}>
         <HudHeader
+          designId={designId}
           servoAngle={servoAngle}
           isExploded={isExploded}
           selectedPartName={selectedPart?.name ?? null}
@@ -422,6 +441,7 @@ export default function App() {
           <div className="pointer-events-none flex-1 flex justify-between items-start my-2 gap-4 min-h-0 overflow-hidden">
             <div className="hidden md:block pointer-events-auto shrink-0 max-h-full">
               <PartsList
+                designId={designId}
                 selectedPartId={selectedPartId}
                 onSelectPart={handleSelectPart}
                 onFocusPreset={handleSelectPreset}
@@ -436,15 +456,16 @@ export default function App() {
                 Drag to Orbit
               </span>
               <span className="text-cyan-500/40">•</span>
-              <span>Scroll or [+/-] to Zoom</span>
+              <span>Click Part to Inspect</span>
               <span className="text-cyan-500/40">•</span>
-              <span className="text-[#00E5FF]">Click Part to Inspect</span>
+              <span>[D] Switch Design</span>
               <span className="text-cyan-500/40">•</span>
               <span>[F] Fullscreen</span>
             </div>
 
             <div className="hidden md:block pointer-events-auto shrink-0 max-h-full">
               <PartInfoPanel
+                designId={designId}
                 selectedPartId={selectedPartId}
                 onClose={() => setSelectedPartId(null)}
                 onFocusCameraPreset={handleSelectPreset}
@@ -464,7 +485,6 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Drawer Switchers */}
         {!isFullscreen && (
           <div className="md:hidden pointer-events-auto flex items-center justify-center gap-2 mb-1.5 font-tech">
             <button
@@ -476,7 +496,7 @@ export default function App() {
                   : 'bg-[#05070d]/90 text-slate-300 border-cyan-500/25'
               }`}
             >
-              Assembly ({WING_PARTS.length})
+              Assembly ({activeConfig.parts.length})
             </button>
             <button
               type="button"
@@ -491,10 +511,10 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => handleOpenModal('wind-tunnel')}
+              onClick={() => handleOpenModal(designId === 'wind-tunnel' ? 'wind-tunnel' : 'comparison')}
               className="px-3 py-1.5 rounded-lg text-xs bg-cyan-950/40 border border-cyan-400/50 text-cyan-200 cursor-pointer"
             >
-              Tunnel / BOM
+              {designId === 'wind-tunnel' ? 'Tunnel / BOM' : 'Compare / BOM'}
             </button>
           </div>
         )}
@@ -502,6 +522,7 @@ export default function App() {
         {!isFullscreen && mobileTab === 'parts' && (
           <div className="md:hidden pointer-events-auto mb-2 max-h-[45vh] overflow-y-auto">
             <PartsList
+              designId={designId}
               selectedPartId={selectedPartId}
               onSelectPart={(id) => {
                 handleSelectPart(id);
@@ -517,6 +538,7 @@ export default function App() {
         {!isFullscreen && mobileTab === 'info' && (
           <div className="md:hidden pointer-events-auto mb-2 max-h-[45vh] overflow-y-auto">
             <PartInfoPanel
+              designId={designId}
               selectedPartId={selectedPartId}
               onClose={() => {
                 setSelectedPartId(null);
@@ -529,6 +551,8 @@ export default function App() {
         )}
 
         <ControlBar
+          designId={designId}
+          onSelectDesign={handleSelectDesign}
           servoAngle={servoAngle}
           onServoAngleChange={handleServoAngleChange}
           onOpenWings={handleOpenWings}
@@ -562,6 +586,7 @@ export default function App() {
       </div>
 
       <EngineeringModal
+        designId={designId}
         isOpen={modalOpen}
         activeTab={modalTab}
         onTabChange={setModalTab}

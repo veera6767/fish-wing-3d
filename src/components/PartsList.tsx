@@ -10,18 +10,20 @@ import {
   Feather,
   Crosshair,
 } from 'lucide-react';
-import { WING_PARTS, PROJECT_SUMMARY } from '../data/wingData';
-import { CameraPreset, WingPartId } from '../types';
+import { DESIGN_CONFIGS, PROJECT_SUMMARY } from '../data/wingData';
+import { CameraPreset, DesignId, WingPartId } from '../types';
 
 interface PartsListProps {
+  designId: DesignId;
   selectedPartId: WingPartId | null;
   onSelectPart: (partId: WingPartId | null) => void;
   onFocusPreset?: (preset: CameraPreset) => void;
-  partVisibility: Record<WingPartId, boolean>;
+  partVisibility: Partial<Record<WingPartId, boolean>>;
   onTogglePartVisibility: (partId: WingPartId) => void;
 }
 
 export const PartsList: React.FC<PartsListProps> = ({
+  designId,
   selectedPartId,
   onSelectPart,
   onFocusPreset,
@@ -29,6 +31,8 @@ export const PartsList: React.FC<PartsListProps> = ({
   onTogglePartVisibility,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
+  const cfg = DESIGN_CONFIGS[designId];
+  const parts = cfg.parts;
 
   const getIcon = (cat: 'fuselage' | 'actuation' | 'wing') => {
     if (cat === 'fuselage') return <Box className="w-3.5 h-3.5 text-cyan-300" />;
@@ -37,7 +41,7 @@ export const PartsList: React.FC<PartsListProps> = ({
   };
 
   return (
-    <aside className="pointer-events-auto w-full md:w-80 bg-[#05070d]/85 backdrop-blur-xl border border-cyan-500/25 rounded-xl shadow-[0_0_25px_rgba(0,229,255,0.06),0_15px_30px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[calc(100vh-195px)] relative">
+    <aside className="pointer-events-auto w-full md:w-80 bg-[#05070d]/85 backdrop-blur-xl border border-cyan-500/25 rounded-xl shadow-[0_0_25px_rgba(0,229,255,0.06),0_15px_30px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[calc(100vh-220px)] relative">
       <div className="absolute top-0 left-0 w-2.5 h-2.5 border-t-2 border-l-2 border-cyan-400/60 pointer-events-none rounded-tl-sm" />
       <div className="absolute top-0 right-0 w-2.5 h-2.5 border-t-2 border-r-2 border-cyan-400/60 pointer-events-none rounded-tr-sm" />
       <div className="absolute bottom-0 left-0 w-2.5 h-2.5 border-b-2 border-l-2 border-cyan-400/60 pointer-events-none rounded-bl-sm" />
@@ -50,7 +54,7 @@ export const PartsList: React.FC<PartsListProps> = ({
             Assembly Tree
           </h2>
           <span className="text-[10px] font-tech text-cyan-400 bg-cyan-950/40 px-1.5 py-0.5 rounded border border-cyan-500/30">
-            {WING_PARTS.length} Parts
+            {parts.length} Parts
           </span>
         </div>
 
@@ -82,7 +86,7 @@ export const PartsList: React.FC<PartsListProps> = ({
             </div>
           )}
 
-          {WING_PARTS.map((part) => {
+          {parts.map((part) => {
             const isSelected = selectedPartId === part.id;
             const visible = partVisibility[part.id] !== false;
 
@@ -160,8 +164,8 @@ export const PartsList: React.FC<PartsListProps> = ({
               <span className="text-[#00E5FF] font-bold">~{PROJECT_SUMMARY.spanOpenMm} mm</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Open Wing Area (est.):</span>
-              <span className="text-slate-100 font-bold">~{PROJECT_SUMMARY.wingAreaOpenCm2} cm²</span>
+              <span className="text-slate-400">Wing Plane Height:</span>
+              <span className="text-slate-100 font-bold">{cfg.wingPlaneY} mm</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Rough BOM Total:</span>

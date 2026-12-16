@@ -1,3 +1,5 @@
+export type DesignId = 'wind-tunnel' | 'original';
+
 export type CameraPreset =
   | 'fit'
   | 'top'
@@ -10,6 +12,7 @@ export type WingPartId =
   | 'fuselage-upper'
   | 'fuselage-lower'
   | 'belly-pad'
+  | 'box-fuselage'
   | 'rear-posts'
   | 'servos'
   | 'drive-linkage'
@@ -38,6 +41,26 @@ export interface WingPartInfo {
   notes: string[];
 }
 
+export interface DesignConfig {
+  id: DesignId;
+  label: string;
+  fuselageTitle: string;
+  fuselageDimsLabel: string;
+  pivotZ: number;
+  wingPlaneY: number;
+  endPostZ: number;
+  hasLink: boolean;
+  fuselageType: 'stl' | 'box';
+  centerZ: number;
+  servoY: number;
+  hubY: number;
+  hubHeight: number;
+  postY: number;
+  postRadius: number;
+  postHeight: number;
+  parts: WingPartInfo[];
+}
+
 export interface BomRow {
   item: string;
   qty: string;
@@ -57,6 +80,12 @@ export interface TunnelSectionEstimateRow {
   spanToWidth: string;
   blockage0Deg: string;
   blockage10Deg: string;
+}
+
+export interface DesignComparisonRow {
+  aspect: string;
+  windTunnel: string;
+  original: string;
 }
 
 export interface DownloadAsset {
