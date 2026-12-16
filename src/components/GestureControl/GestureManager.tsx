@@ -44,6 +44,15 @@ export const GestureManager: React.FC<GestureManagerProps> = ({
   const fistArmedRef = useRef(true);
   const palmArmedRef = useRef(true);
 
+  const onDeactivateRef = useRef(onDeactivate);
+  const onWingCommandRef = useRef(onWingCommand);
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onDeactivateRef.current = onDeactivate;
+    onWingCommandRef.current = onWingCommand;
+    onErrorRef.current = onError;
+  }, [onDeactivate, onWingCommand, onError]);
+
   useEffect(() => {
     if (!isActive) {
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -134,7 +143,7 @@ export const GestureManager: React.FC<GestureManagerProps> = ({
                 const elapsed = now - fistStartRef.current;
                 setHoldProgress(Math.min(1, elapsed / 300));
                 if (elapsed >= 300) {
-                  onWingCommand(false);
+                  onWingCommandRef.current(false);
                   fistArmedRef.current = false;
                   setHoldProgress(1);
                 }
@@ -152,7 +161,7 @@ export const GestureManager: React.FC<GestureManagerProps> = ({
                 const elapsed = now - palmStartRef.current;
                 setHoldProgress(Math.min(1, elapsed / 300));
                 if (elapsed >= 300) {
-                  onWingCommand(true);
+                  onWingCommandRef.current(true);
                   palmArmedRef.current = false;
                   setHoldProgress(1);
                 }
@@ -164,11 +173,14 @@ export const GestureManager: React.FC<GestureManagerProps> = ({
             }
 
             if (res.state === 'OPEN HAND') {
-              const targetRot = Math.abs(res.wristDeltaX) > 0.0015 ? res.wristDeltaX * 4.5 : 0;
+              // Dead zone + low-pass smoothing to prevent jitter
+              const deadRot = Math.abs(res.wristDeltaX) > 0.004 ? res.wristDeltaX : 0;
+              const targetRot = THREEClamp(deadRot * 4.2, -0.15, 0.15);
               const normSize = res.sizeDelta / 0.18;
-              const targetZoom = Math.abs(normSize) > 0.003 ? -normSize * 2.0 : 0;
-              smoothedRotateRef.current += (targetRot - smoothedRotateRef.current) * 0.25;
-              smoothedZoomRef.current += (targetZoom - smoothedZoomRef.current) * 0.25;
+              const deadZoom = Math.abs(normSize) > 0.008 ? normSize : 0;
+              const targetZoom = THREEClamp(-deadZoom * 1.8, -0.12, 0.12);
+              smoothedRotateRef.current += (targetRot - smoothedRotateRef.current) * 0.2;
+              smoothedZoomRef.current += (targetZoom - smoothedZoomRef.current) * 0.2;
               if (gestureInputRef.current) {
                 gestureInputRef.current.active = true;
                 gestureInputRef.current.rotateDeltaX = smoothedRotateRef.current;
@@ -203,7 +215,10 @@ export const GestureManager: React.FC<GestureManagerProps> = ({
         let busy = false;
         let frame = 0;
         const tick = async () => {
-          if (!mounted || !videoRef.current || !handsRef.current) return;
+          if (!mounted || document.hidden || !videoRef.current || !handsRef.current) {
+            rafId = 0;
+            return;
+          }
           if (videoRef.current.readyState >= 2 && !busy && ctx) {
             busy = true;
             try {
@@ -219,25 +234,55 @@ export const GestureManager: React.FC<GestureManagerProps> = ({
               busy = false;
             }
           }
-          rafId = requestAnimationFrame(tick);
+          if (mounted && !document.hidden) {
+            rafId = requestAnimationFrame(tick);
+          }
         };
-        rafId = requestAnimationFrame(tick);
+
+        const onVis = () => {
+          if (document.hidden) {
+            if (rafId) {
+              cancelAnimationFrame(rafId);
+              rafId = 0;
+            }
+            if (gestureInputRef.current) {
+              gestureInputRef.current.active = false;
+              gestureInputRef.current.rotateDeltaX = 0;
+              gestureInputRef.current.zoomDelta = 0;
+            }
+          } else if (mounted && !rafId) {
+            rafId = requestAnimationFrame(tick);
+          }
+        };
+        document.addEventListener('visibilitychange', onVis);
+
+        if (!document.hidden) {
+          rafId = requestAnimationFrame(tick);
+        }
         setShowLegend(true);
+
+        return () => {
+          document.removeEventListener('visibilitychange', onVis);
+        };
       } catch (err: any) {
-        onError(
+        onErrorRef.current(
           err?.name === 'NotAllowedError'
             ? 'Webcam permission denied.'
             : err?.message || 'Could not start webcam gesture control.'
         );
-        onDeactivate();
+        onDeactivateRef.current();
       }
     };
 
-    setup();
+    let cleanupVis: (() => void) | undefined;
+    setup().then((fn) => {
+      if (typeof fn === 'function') cleanupVis = fn;
+    });
 
     return () => {
       mounted = false;
-      cancelAnimationFrame(rafId);
+      cleanupVis?.();
+      if (rafId) cancelAnimationFrame(rafId);
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
       try {
@@ -247,7 +292,7 @@ export const GestureManager: React.FC<GestureManagerProps> = ({
       }
       handsRef.current = null;
     };
-  }, [isActive, onDeactivate, onWingCommand, onError, gestureInputRef]);
+  }, [isActive, gestureInputRef]);
 
   if (!isActive) return null;
 
@@ -267,3 +312,7 @@ export const GestureManager: React.FC<GestureManagerProps> = ({
     </>
   );
 };
+
+function THREEClamp(v: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, v));
+}

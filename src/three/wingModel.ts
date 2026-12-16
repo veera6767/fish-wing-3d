@@ -5,6 +5,7 @@ import { DesignConfig, WingPartId } from '../types';
 const L = 150;
 const PY = 7.2;
 const ARM = 10;
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 export interface BuiltWingModel {
   config: DesignConfig;
@@ -16,6 +17,7 @@ export interface BuiltWingModel {
   highlightPart: (partId: WingPartId | null, hoveredId?: WingPartId | null) => void;
   updateHighlightAnimation: (elapsedSec: number) => void;
   setPartVisibility: (partId: WingPartId, visible: boolean) => void;
+  hasNaNInWingGeometry: () => boolean;
   dispose: () => void;
   stlLoadedPromise: Promise<void>;
 }
@@ -72,12 +74,77 @@ function createFloatingLabel(text: string): { sprite: THREE.Sprite; dispose: () 
 }
 
 function setCylinderBetween(mesh: THREE.Mesh, p0: THREE.Vector3, p1: THREE.Vector3) {
-  const mid = p0.clone().add(p1).multiplyScalar(0.5);
   const delta = p1.clone().sub(p0);
-  const len = Math.max(delta.length(), 0.001);
-  mesh.position.copy(mid);
+  const len = delta.length();
+  if (!Number.isFinite(len) || len < 1e-5) {
+    mesh.visible = false;
+    return;
+  }
+  mesh.visible = true;
+  mesh.position.copy(p0).add(p1).multiplyScalar(0.5);
   mesh.scale.set(1, len / (mesh.userData.len || 1), 1);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+  mesh.quaternion.setFromUnitVectors(UP_AXIS, delta.divideScalar(len));
+}
+
+function computeSafeFoilNormals(geo: THREE.BufferGeometry) {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const norm = geo.attributes.normal as THREE.BufferAttribute;
+  const index = geo.index;
+  if (!pos || !norm || !index) return;
+
+  // Reset normals safely before accumulating face normals
+  for (let i = 0; i < norm.count; i++) {
+    norm.setXYZ(i, 0, 0, 0);
+  }
+
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const cb = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i);
+    const b = index.getX(i + 1);
+    const c = index.getX(i + 2);
+
+    vA.fromBufferAttribute(pos, a);
+    vB.fromBufferAttribute(pos, b);
+    vC.fromBufferAttribute(pos, c);
+
+    cb.subVectors(vC, vB);
+    ab.subVectors(vA, vB);
+    cb.cross(ab);
+
+    if (!Number.isFinite(cb.x) || !Number.isFinite(cb.y) || !Number.isFinite(cb.z) || cb.lengthSq() < 1e-6) {
+      // Degenerate zero-area triangle (wings closed at 0 deg): use clean upward normal
+      cb.set(0, 1, 0);
+    } else {
+      cb.normalize();
+    }
+
+    for (const idx of [a, b, c]) {
+      norm.setXYZ(
+        idx,
+        norm.getX(idx) + cb.x,
+        norm.getY(idx) + cb.y,
+        norm.getZ(idx) + cb.z
+      );
+    }
+  }
+
+  for (let i = 0; i < norm.count; i++) {
+    const nx = norm.getX(i);
+    const ny = norm.getY(i);
+    const nz = norm.getZ(i);
+    const len = Math.hypot(nx, ny, nz);
+    if (!Number.isFinite(len) || len < 1e-6) {
+      norm.setXYZ(i, 0, 1, 0);
+    } else {
+      norm.setXYZ(i, nx / len, ny / len, nz / len);
+    }
+  }
+  norm.needsUpdate = true;
 }
 
 export function buildWingModel(
@@ -114,9 +181,12 @@ export function buildWingModel(
   const rodMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.35, metalness: 0.35 });
   const foilMat = new THREE.MeshStandardMaterial({
     color: 0xd6dce5,
-    metalness: 0.82,
-    roughness: 0.28,
+    metalness: 0.72,
+    roughness: 0.32,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
 
   disposables.push(
@@ -203,7 +273,6 @@ export function buildWingModel(
       loadStlInto('fuselage_lower.stl', lowerGroup, 'fuselage-lower', lowerHullMat),
     ]).then(() => undefined);
 
-    // Belly Strut Pad (30x30 mm at Z=80, 4x M3 inserts on 20x20 mm)
     const bellyGroup = registerGroup('belly-pad');
     const padGeo = new THREE.BoxGeometry(30, 5, 30);
     const padMesh = new THREE.Mesh(padGeo, padMat);
@@ -223,7 +292,6 @@ export function buildWingModel(
       }
     }
   } else {
-    // Original box fuselage: 32 wide x 24 tall x 200 long, ~35% opacity centered at (0, 12, 70)
     boxMat = new THREE.MeshStandardMaterial({
       color: 0xdbeafe,
       transparent: true,
@@ -264,7 +332,7 @@ export function buildWingModel(
     postsGroup.add(sock);
   }
 
-  // Twin SG90 Micro Servos (shafts at x=+/-7.2, z=0)
+  // Twin SG90 Micro Servos
   const servosGroup = registerGroup('servos');
   const servoHeight = config.id === 'original' ? 23 : 22.7;
   const servoBodyGeo = new THREE.BoxGeometry(12.2, servoHeight, 23);
@@ -300,7 +368,7 @@ export function buildWingModel(
     servosGroup.add(spline);
   }
 
-  // Wing Pivot Hubs (plus bearings for wind-tunnel design)
+  // Wing Pivot Hubs
   const hubsGroup = registerGroup('wing-hubs');
   const hubGeo = new THREE.CylinderGeometry(6.5, 6.5, config.hubHeight, 24);
   disposables.push(() => hubGeo.dispose());
@@ -390,6 +458,9 @@ export function buildWingModel(
 
     const foilGeo = new THREE.BufferGeometry();
     foilGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(36), 3));
+    const initialNormals = new Float32Array(36);
+    for (let i = 0; i < 12; i++) initialNormals[i * 3 + 1] = 1;
+    foilGeo.setAttribute('normal', new THREE.BufferAttribute(initialNormals, 3));
     foilGeo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11]);
     const foilMesh = new THREE.Mesh(foilGeo, foilMat);
     foilMesh.frustumCulled = false;
@@ -494,7 +565,7 @@ export function buildWingModel(
   let currentExplode = 0;
 
   const updateServoAngle = (servoDeg: number) => {
-    currentServo = Math.max(0, Math.min(90, servoDeg));
+    currentServo = Number.isFinite(servoDeg) ? Math.max(0, Math.min(90, servoDeg)) : 90;
     const phi = ((90 - currentServo) * Math.PI) / 180;
     const angles = [0, 1, 2, 3].map((k) => phi + ((Math.PI / 2 - phi) * k) / 3);
 
@@ -509,7 +580,9 @@ export function buildWingModel(
       const pos = w.foilGeo.attributes.position as THREE.BufferAttribute;
       for (let k = 0; k < 3; k++) {
         const gap = ((angles[k + 1] - angles[k]) * 180) / Math.PI;
-        const dz = 3 * Math.min(gap / 30, 1) * (k % 2 ? 1 : -1);
+        // Maintain a small minimum alternating Y separation to prevent z-fighting near 0 degrees
+        const mag = Math.max(0.45, 3 * Math.min(gap / 30, 1));
+        const dz = mag * (k % 2 ? 1 : -1);
         const quad = [
           pt(w.s, angles[k], 12),
           pt(w.s, angles[k], L),
@@ -519,7 +592,7 @@ export function buildWingModel(
         quad.forEach((v, i) => pos.setXYZ(k * 4 + i, v.x, v.y + dz, v.z));
       }
       pos.needsUpdate = true;
-      w.foilGeo.computeVertexNormals();
+      computeSafeFoilNormals(w.foilGeo);
 
       if (config.hasLink && w.horn && w.hubArm && w.link) {
         const y = 37.8;
@@ -538,7 +611,7 @@ export function buildWingModel(
   };
 
   const updateExplosion = (progress: number) => {
-    currentExplode = Math.max(0, Math.min(1, progress));
+    currentExplode = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
     const ease = 1 - Math.pow(1 - currentExplode, 3);
 
     (Object.keys(explodeOffsets) as WingPartId[]).forEach((id) => {
@@ -626,6 +699,29 @@ export function buildWingModel(
     if (grp) grp.visible = visible;
   };
 
+  const hasNaNInWingGeometry = () => {
+    for (const w of wings) {
+      const posArr = (w.foilGeo.attributes.position as THREE.BufferAttribute).array as Float32Array;
+      const normArr = (w.foilGeo.attributes.normal as THREE.BufferAttribute).array as Float32Array;
+      for (let i = 0; i < posArr.length; i++) {
+        if (!Number.isFinite(posArr[i]) || !Number.isFinite(normArr[i])) return true;
+      }
+      for (const r of w.rods) {
+        const p = r.position;
+        const q = r.quaternion;
+        const sc = r.scale;
+        if (
+          !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z) ||
+          !Number.isFinite(q.x) || !Number.isFinite(q.y) || !Number.isFinite(q.z) || !Number.isFinite(q.w) ||
+          !Number.isFinite(sc.y)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
   updateServoAngle(90);
   updateExplosion(0);
 
@@ -639,6 +735,7 @@ export function buildWingModel(
     highlightPart,
     updateHighlightAnimation,
     setPartVisibility,
+    hasNaNInWingGeometry,
     dispose: () => disposables.forEach((fn) => fn()),
     stlLoadedPromise,
   };

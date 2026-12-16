@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { WingCanvas } from './components/WingCanvas';
+import { WingCanvas, WingCommand } from './components/WingCanvas';
 import { HudHeader, EngineeringModalTab } from './components/HudHeader';
 import { PartsList } from './components/PartsList';
 import { PartInfoPanel } from './components/PartInfoPanel';
@@ -27,7 +27,7 @@ function getInitialDesignFromUrl(): DesignId {
 export default function App() {
   const [designId, setDesignId] = useState<DesignId>(getInitialDesignFromUrl);
   const [servoAngle, setServoAngle] = useState<number>(90);
-  const [wingTargetAngle, setWingTargetAngle] = useState<number | null>(null);
+  const [wingCommand, setWingCommand] = useState<WingCommand | null>(null);
   const [isAutoCycling, setIsAutoCycling] = useState<boolean>(false);
 
   const [selectedPartId, setSelectedPartId] = useState<WingPartId | null>(null);
@@ -57,16 +57,11 @@ export default function App() {
   const [gestureError, setGestureError] = useState<string | null>(null);
   const [stlError, setStlError] = useState<string | null>(null);
   const gestureInputRef = useRef<GestureCameraInput>({ rotateDeltaX: 0, zoomDelta: 0, active: false });
-  const servoAngleRef = useRef<number>(90);
-
-  useEffect(() => {
-    servoAngleRef.current = servoAngle;
-  }, [servoAngle]);
+  const cmdSeqRef = useRef(0);
 
   const activeConfig = DESIGN_CONFIGS[designId];
   const selectedPart = activeConfig.parts.find((p) => p.id === selectedPartId) || null;
 
-  // Sync URL ?design=original without reloading page
   const handleSelectDesign = useCallback((nextDesign: DesignId) => {
     setDesignId(nextDesign);
     setStlError(null);
@@ -87,65 +82,33 @@ export default function App() {
     window.history.replaceState(null, '', url.toString());
   }, []);
 
-  // Smooth wing animation for Auto-cycle and Open / Close targets
-  useEffect(() => {
-    if (!isAutoCycling && wingTargetAngle === null) return;
-    let rafId = 0;
-    let lastT = performance.now();
-
-    const step = (t: number) => {
-      const dt = Math.min((t - lastT) / 1000, 0.25);
-      lastT = t;
-
-      if (isAutoCycling) {
-        const next = 45 + 45 * Math.sin(t / 700);
-        servoAngleRef.current = next;
-        setServoAngle(next);
-        rafId = requestAnimationFrame(step);
-      } else if (wingTargetAngle !== null) {
-        const prev = servoAngleRef.current;
-        const diff = wingTargetAngle - prev;
-        if (Math.abs(diff) <= 0.6) {
-          servoAngleRef.current = wingTargetAngle;
-          setServoAngle(wingTargetAngle);
-          setWingTargetAngle(null);
-        } else {
-          const next = prev + Math.sign(diff) * Math.min(Math.abs(diff), 120 * dt);
-          servoAngleRef.current = next;
-          setServoAngle(next);
-          rafId = requestAnimationFrame(step);
-        }
-      }
-    };
-
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [isAutoCycling, wingTargetAngle]);
-
   const handleServoAngleChange = useCallback((deg: number) => {
     setIsAutoCycling(false);
-    setWingTargetAngle(null);
     setServoAngle(deg);
+    setWingCommand({ type: 'set', deg, id: ++cmdSeqRef.current });
   }, []);
 
   const handleOpenWings = useCallback(() => {
     setIsAutoCycling(false);
-    setWingTargetAngle(90);
+    setWingCommand({ type: 'target', deg: 90, id: ++cmdSeqRef.current });
   }, []);
 
   const handleCloseWings = useCallback(() => {
     setIsAutoCycling(false);
-    setWingTargetAngle(0);
+    setWingCommand({ type: 'target', deg: 0, id: ++cmdSeqRef.current });
   }, []);
 
   const handleToggleAutoCycle = useCallback(() => {
-    setWingTargetAngle(null);
-    setIsAutoCycling((prev) => !prev);
+    setIsAutoCycling((prev) => {
+      const next = !prev;
+      setWingCommand({ type: next ? 'auto-on' : 'auto-off', id: ++cmdSeqRef.current });
+      return next;
+    });
   }, []);
 
   const handleWingGestureCommand = useCallback((open: boolean) => {
     setIsAutoCycling(false);
-    setWingTargetAngle(open ? 90 : 0);
+    setWingCommand({ type: 'target', deg: open ? 90 : 0, id: ++cmdSeqRef.current });
   }, []);
 
   const handleToggleExplode = useCallback(() => {
@@ -207,6 +170,10 @@ export default function App() {
     setModalOpen(true);
   }, []);
 
+  const handleStlError = useCallback((msg: string) => {
+    setStlError(msg);
+  }, []);
+
   const handleToggleFullscreen = useCallback(() => {
     const doc = document as unknown as {
       fullscreenElement?: Element | null;
@@ -220,10 +187,12 @@ export default function App() {
     };
 
     const nativeFs = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    const hasUserActivation = !('userActivation' in navigator) || navigator.userActivation.isActive;
+
     if (!nativeFs && !isFullscreen) {
-      if (doc.documentElement.requestFullscreen) {
+      if (hasUserActivation && doc.documentElement.requestFullscreen) {
         doc.documentElement.requestFullscreen().catch(() => setIsFullscreen(true));
-      } else if (doc.documentElement.webkitRequestFullscreen) {
+      } else if (hasUserActivation && doc.documentElement.webkitRequestFullscreen) {
         doc.documentElement.webkitRequestFullscreen();
       } else {
         setIsFullscreen(true);
@@ -329,7 +298,8 @@ export default function App() {
     <div className="relative w-screen h-screen overflow-hidden bg-[#050608] text-slate-100 font-sans select-none">
       <WingCanvas
         designId={designId}
-        servoAngle={servoAngle}
+        wingCommand={wingCommand}
+        onServoDisplayChange={setServoAngle}
         selectedPartId={selectedPartId}
         onSelectPart={handleSelectPart}
         explodeProgress={explodeProgress}
@@ -343,7 +313,7 @@ export default function App() {
         autoFitOnExplodeTrigger={autoFitOnExplodeTrigger}
         collapseRestoreTrigger={collapseRestoreTrigger}
         gestureInputRef={gestureInputRef}
-        onStlError={(msg) => setStlError(msg)}
+        onStlError={handleStlError}
       />
 
       <div className="pointer-events-none absolute inset-0 bg-radial-[circle_at_center,transparent_50%,rgba(2,4,7,0.8)_100%]" />
