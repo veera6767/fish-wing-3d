@@ -17,8 +17,8 @@ h1{position:fixed;top:10px;left:14px;margin:0;font-size:16px;font-weight:600}
 <label id="seel"><input type="checkbox" id="see"> See through</label></div>
 <div id="sw" style="margin-top:8px;display:flex;gap:6px"><button id="mA" class="on" style="flex:1">Wind-tunnel fuselage</button><button id="mB" style="flex:1">Original box fuselage</button></div>
 <div style="margin-top:6px;font-size:12px;opacity:.7">Drag to rotate, scroll to zoom. Blue = SG90, red = horn arms + drive link, orange = wing hubs, black = carbon rods, grey = foil.</div></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="./vendor/three.min.js"></script>
+<script src="./vendor/OrbitControls.js"></script>
 <script>
 // X = sideways, Y = up, Z = aft (nose at -Z). Units: mm. Servo shafts at Z=0, wing pivots at Z=20.
 const L=150, PY=7.2, ARM=10;
